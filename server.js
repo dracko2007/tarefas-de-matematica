@@ -59,6 +59,46 @@ for (const dir of [DB_DIR, PROGRESS_DIR, TTS_CACHE_DIR]) {
 console.log(`📂 Data directory: ${DB_DIR}`);
 
 // ============================================================================
+// LIMPEZA AUTOMÁTICA DE CACHE TTS
+// ============================================================================
+
+const TTS_CACHE_MAX_AGE_DAYS = 30; // arquivos com >30 dias são deletados
+const TTS_CLEANUP_INTERVAL_MS = 3600000; // roda a cada 1 hora
+
+function cleanupTtsCache() {
+  if (!fs.existsSync(TTS_CACHE_DIR)) return;
+  const now = Date.now();
+  const maxAgeMs = TTS_CACHE_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  let deleted = 0, errors = 0;
+
+  try {
+    const files = fs.readdirSync(TTS_CACHE_DIR);
+    for (const file of files) {
+      const path = `${TTS_CACHE_DIR}/${file}`;
+      try {
+        const stat = fs.statSync(path);
+        if (now - stat.mtimeMs > maxAgeMs) {
+          fs.unlinkSync(path);
+          deleted++;
+        }
+      } catch (e) {
+        errors++;
+      }
+    }
+    if (deleted > 0 || errors > 0) {
+      console.log(`🧹 TTS Cache: ${deleted} deletados, ${errors} erros`);
+    }
+  } catch (e) {
+    console.error('❌ Erro ao limpar TTS cache:', e.message);
+  }
+}
+
+// Executa limpeza ao iniciar
+cleanupTtsCache();
+// Agenda limpeza periódica
+setInterval(cleanupTtsCache, TTS_CLEANUP_INTERVAL_MS);
+
+// ============================================================================
 // HELPERS
 // ============================================================================
 
