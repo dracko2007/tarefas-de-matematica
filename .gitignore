@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+data/tts/
+data/progress/
+data/students.json
+*.log

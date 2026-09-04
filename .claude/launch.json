@@ -1,0 +1,10 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "matematica-server",
+      "url": "http://127.0.0.1:8931",
+      "port": 8931
+    }
+  ]
+}

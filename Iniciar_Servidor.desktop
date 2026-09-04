@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=🎒 Iniciar Estudos
+Comment=Inicia os servidores locais do Estudos Shougakkou e abre no navegador
+Exec="/home/master/Área de trabalho/tarefas de matematica/iniciar_servidor.sh"
+Path=/home/master/Área de trabalho/tarefas de matematica
+Icon=applications-education
+Terminal=true
+Categories=Education;

@@ -1,0 +1,774 @@
+// gen.ts — banco de exercícios, geradores por série e explicações passo a passo
+
+export type Op = "add" | "sub" | "mul" | "div";
+
+export interface Step {
+  text: string;
+  html?: string; // widget visual (coluna, barras, grade…)
+}
+
+export interface Problem {
+  id: string;
+  grade: number;
+  topicId: string;
+  op?: Op;
+  prompt: string; // ex.: "34 + 25 = ?"
+  answer: number;
+  answerText?: string; // frações etc.
+  choices: string[];
+  steps: Step[]; // explicação "como montar a conta"
+  visual?: string; // ilustração junto à pergunta
+}
+
+export interface Topic {
+  id: string;
+  name: string;
+  op?: Op;
+}
+
+export interface Phase {
+  id: string;
+  grade: number;
+  index: number; // 1-based dentro da série
+  topicId: string;
+  qpp: number;   // questões por fase (problems gerado sob demanda)
+  problems: Problem[];
+}
+
+/* ---------------- RNG determinístico ---------------- */
+function mulberry32(seed: number) {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6d2b79f5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+type Rnd = () => number;
+const fmt = (n: number) => n.toLocaleString("pt-BR");
+
+/* ------------- widgets visuais (HTML) ------------- */
+
+// Contador de bolinhas para somas/subtrações pequenas
+export function dots(n: number, cls = "a"): string {
+  let s = '<div class="dotrow">';
+  for (let i = 0; i < Math.min(n, 20); i++) s += `<span class="dot ${cls}"></span>`;
+  if (n > 20) s += `<b>…</b>`;
+  return s + "</div>";
+}
+
+// Widget de conta armada (algoritmo na coluna)
+export function colCalc(
+  a: string,
+  b: string,
+  op: "+" | "-" | "×" | "÷",
+  result?: string,
+  activeCol?: number,
+  carries: string[] = []
+): string {
+  const digits = Math.max(a.length, b.length, (result ?? "").length) + 1;
+  const A = a.padStart(digits), B = b.padStart(digits), R = (result ?? "").padStart(digits);
+  const C: string[] = new Array(digits).fill(" ");
+  carries.forEach((v, i) => { if (i >= 0 && i < digits) C[i] = v; });
+  const cell = (ch: string, i: number, extra = "") => {
+    const t = (ch ?? " ").trim(); // carry row é esparsa: buracos viram espaço
+    return `<td class="${extra} ${activeCol === digits - 1 - i ? "active" : ""}">${t === "" ? "&nbsp;" : ch}</td>`;
+  };
+
+  let carryRow = "<tr>";
+  for (let i = 0; i < digits; i++) carryRow += cell(C[i], i, "carry");
+  carryRow += "</tr>";
+
+  const rowA = "<tr>" + '<td class="sign"></td>' + Array.from(A).map((c, i) => cell(c, i)).join("") + "</tr>";
+  const rowB = `<tr><td class="sign">${op}</td>` + Array.from(B).map((c, i) => cell(c, i)).join("") + "</tr>";
+  const rule = '<tr class="rule">' + `<td></td>`.repeat(digits) + "</tr>";
+  const rowR =
+    "<tr>" +
+    '<td class="sign"></td>' +
+    Array.from(R)
+      .map((c, i) => cell(c, i, R.trim() === "" || c.trim() === "" ? "" : "result"))
+      .join("") +
+    "</tr>";
+  return `<span class="colcalc"><table>${carryRow}${rowA}${rowB}${rule}${rowR}</table></span>`;
+}
+
+
+/* ------------- construtores de passos ------------- */
+
+const OPCH: Record<Op, "+" | "-" | "×" | "÷"> = { add: "+", sub: "-", mul: "×", div: "÷" };
+const OPNAME: Record<Op, string> = { add: "somar", sub: "subtrair", mul: "multiplicar", div: "dividir" };
+
+function addSubSteps(a: number, b: number, op: "add" | "sub"): Step[] {
+  const steps: Step[] = [];
+  const as = String(a), bs = String(b);
+  const res = op === "add" ? a + b : a - b;
+  const rs = res < 0 ? "-" + String(Math.abs(res)) : String(res);
+  const totalDigits = Math.max(as.length, bs.length, rs.length) + 1;
+  const digs = Math.max(as.length, bs.length);
+  let carry = 0;
+  const carries: string[] = new Array(totalDigits).fill(" ");
+
+  steps.push({
+    text: `Vamos ${OPNAME[op]} ${fmt(op === "add" ? b : a)} ${
+      op === "add" ? "a" : "de"
+    } ${fmt(op === "add" ? a : b)}. Escreva a conta na coluna: unidade embaixo de unidade, dezena embaixo de dezena.`,
+    html: colCalc(as, bs, OPCH[op]),
+  });
+
+  for (let c = 0; c < digs; c++) {
+    const place = ["unidades", "dezenas", "centenas", "milhares", "dezenas de milhar", "centenas de milhar", "milhões"][c] ?? `coluna ${c + 1}`;
+    const da = +as[as.length - 1 - c] || 0;
+    const db = +bs[bs.length - 1 - c] || 0;
+    if (op === "add") {
+      const sum = da + db + carry;
+      const digit = sum % 10;
+      if (sum >= 10 && c < totalDigits - 1) carries[totalDigits - 1 - (c + 1)] = "1";
+      const partial = partialResult(rs, c);
+      steps.push({
+        text:
+          (sum >= 10 && c < digs - 1
+            ? `Coluna das ${place}: ${da} + ${db}${carry ? " + 1 (que veio da coluna anterior)" : ""} = ${sum}. Guardamos o ${digit} e vai 1 para a próxima coluna.`
+            : `Coluna das ${place}: ${da} + ${db}${carry ? " + 1" : ""} = ${sum}.`),
+        html: colCalc(as, bs, "+", partial, c, [...carries]),
+      });
+      carry = sum >= 10 ? 1 : 0;
+    } else {
+      const top = da - (carries[totalDigits - 1 - (c + 1)] === "−1" ? 1 : 0);
+      if (top < db) {
+        carries[totalDigits - 1 - (c + 1)] = "−1";
+        steps.push({
+          text: `Coluna das ${place}: ${top} − ${db} não dá! Pedimos 1 emprestado da coluna vizinha: ${top + 10} − ${db} = ${top + 10 - db}.`,
+          html: colCalc(as, bs, "-", partialResult(rs, c), c, [...carries]),
+        });
+      } else {
+        steps.push({
+          text: `Coluna das ${place}: ${top} − ${db} = ${top - db}.`,
+          html: colCalc(as, bs, "-", partialResult(rs, c), c, [...carries]),
+        });
+      }
+    }
+  }
+  steps.push({
+    text: `Pronto! O resultado é ${fmt(res)}.`,
+    html: colCalc(as, bs, OPCH[op], rs),
+  });
+  return steps;
+}
+// dígito parcial do resultado até a coluna c (da direita), com "?" nas demais
+function partialResult(rs: string, fromRight: number): string {
+  const neg = rs.startsWith("-");
+  const body = neg ? rs.slice(1) : rs;
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    const posFromRight = body.length - 1 - i;
+    out += posFromRight <= fromRight ? body[i] : "?";
+  }
+  return (neg ? "-" : "") + out;
+}
+
+function mulSteps(a: number, b: number): Step[] {
+  const steps: Step[] = [];
+  const as = String(a), bs = String(b);
+  steps.push({
+    text: `${a} × ${b}: monte a conta com o número maior em cima.`,
+    html: colCalc(as, bs, "×"),
+  });
+  const parts: { val: number; shift: number; note: string }[] = [];
+  for (let i = 0; i < bs.length; i++) {
+    const d = +bs[bs.length - 1 - i];
+    parts.push({ val: a * d * Math.pow(10, i), shift: i, note: `${a} × ${d}${i ? "0".repeat(i) : ""}` });
+  }
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    steps.push({
+      text:
+        bs.length > 1
+          ? `Multiplique ${a} pelo algarismo das ${i === 0 ? "unidades" : i === 1 ? "dezenas" : "centenas"} de ${b} (${+bs[bs.length - 1 - i]}${i ? ", deslocando uma casa a cada coluna" : ""}): ${p.note} = ${fmt(p.val)}.`
+          : `Agora multiplique cada coluna: ${p.note} = ${fmt(p.val)}.`,
+      html: colCalc(as, bs, "×", bs.length > 1 ? String(p.val) : ""),
+    });
+  }
+  if (bs.length > 1) {
+    steps.push({
+      text: `Some os resultados parciais: ${parts.map((p) => fmt(p.val)).join(" + ")} = ${fmt(a * b)}.`,
+      html: colCalc(as, bs, "×", String(a * b)),
+    });
+  } else {
+    steps.push({ text: `Pronto! O resultado é ${fmt(a * b)}.`, html: colCalc(as, bs, "×", String(a * b)) });
+  }
+  return steps;
+}
+
+function divSteps(a: number, b: number, q: number, r: number): Step[] {
+  const layout = `<span class="colcalc" style="font-size:1.6rem">(${b} )<span style="text-decoration:overline">&nbsp;${a}&nbsp;</span></span>`;
+  const steps: Step[] = [
+    {
+      text: r > 0
+        ? `Quantas vezes cabe ${b} dentro de ${a}? Monte a divisão.`
+        : `Quantas vezes cabe ${b} dentro de ${a}? Monte a divisão.`,
+      html: layout,
+    },
+    { text: `${b} × ${q} = ${b * q}, que é o maior múltiplo de ${b} que não passa de ${a}. Escreva ${q} no resultado.`, html: layout },
+  ];
+  if (r > 0) {
+    steps.push({
+      text: `${a} − ${b * q} = ${r}. Como ${r} é menor que ${b}, ele é o resto. Resultado: ${q} resto ${r}.`,
+      html: layout,
+    });
+  } else {
+    steps.push({ text: `${a} − ${b * q} = 0. Divisão exata! Resultado: ${q}.`, html: layout });
+  }
+  return steps;
+}
+
+/* ---------------- tópicos por série ---------------- */
+
+interface GenCore {
+  prompt: string;
+  visual?: string;
+  steps: Step[];
+  answer?: number;      // numérico (matemática)
+  answerText?: string;  // textual (frações, matérias de texto)
+  wrong?: string[];     // distratores para alternativas textuais
+}
+interface TopicDef extends Topic {
+  gen: (r: Rnd) => GenCore;
+}
+
+function mkTextChoices(r: Rnd, correct: string, wrongPool: readonly string[]): string[] {
+  const set = new Set<string>([correct]);
+  const pool = [...wrongPool];
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  for (const w of pool) { if (set.size >= 4) break; if (!set.has(w)) set.add(w); }
+  const arr = [...set];
+  for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+  return arr;
+}
+const glyph = (ch: string, size = 4.2) => `<span class="bigglyph" style="font-size:${size}rem">${ch}</span>`;
+const pickOf = <T,>(r: Rnd, arr: readonly T[]): T => arr[Math.floor(r() * arr.length)];
+function mkChoices(r: Rnd, ans: number, spread = 9): string[] {
+  const set = new Set<number>([ans]);
+  const cands = [ans + 1, ans - 1, ans + 2, ans - 2, ans + 10, ans - 10, ans + spread, ans - spread];
+  for (const c of cands) {
+    if (set.size >= 4) break;
+    if (c >= 0 && c !== ans && !set.has(c)) set.add(c);
+  }
+  let guard = 0;
+  while (set.size < 4 && guard++ < 100) {
+    const c = ans + 3 + Math.floor(r() * 20);
+    if (c >= 0 && !set.has(c)) set.add(c);
+  }
+  let k = 0;
+  while (set.size < 4) {
+    if (k !== ans && !set.has(k)) set.add(k);
+    k++;
+  }
+  const arr = [...set].map(String);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/* ---------------- matemática：5 níveis × 10 fases × 50 questões por série ---------------- */
+// Escada de dificuldade: cada série tem 5 níveis; os operandos crescem até 7 dígitos
+// e os quatro operadores vão sendo misturados, conforme o pedido.
+interface MathStage { ops: Op[]; d: number; mulB: number }
+const MATH_LADDER: Record<number, MathStage[]> = {
+  1: [
+    { ops: ["add", "sub"], d: 1, mulB: 1 },
+    { ops: ["add", "sub"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
+    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 2 },
+  ],
+  2: [
+    { ops: ["add", "sub"], d: 2, mulB: 1 },
+    { ops: ["add", "sub"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
+    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 2 },
+  ],
+  3: [
+    { ops: ["add", "sub"], d: 3, mulB: 1 },
+    { ops: ["add", "sub"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
+    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+  ],
+  4: [
+    { ops: ["add", "sub"], d: 4, mulB: 1 },
+    { ops: ["add", "sub"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
+    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+  ],
+  5: [
+    { ops: ["add", "sub"], d: 5, mulB: 1 },
+    { ops: ["add", "sub"], d: 5, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
+    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+  ],
+  6: [
+    { ops: ["add", "sub"], d: 5, mulB: 1 },
+    { ops: ["add", "sub"], d: 6, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 1 },
+    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 2 },
+    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+  ],
+};
+const STAGE_NAMES = [
+  (d: number) => `Nível 1：+ e −（${d} dígito${d > 1 ? "s" : ""}）`,
+  (d: number) => `Nível 2：+ e − grandes（${d} dígitos）`,
+  () => `Nível 3：+ − × ÷ misturados`,
+  (d: number) => `Nível 4：contas grandes mistas（${d} dígitos）`,
+  () => `Nível 5：tudo junto，máximo`,
+];
+
+function mathNum(r: Rnd, d: number): number {
+  const dd = Math.min(7, Math.max(1, d));
+  const lo = 10 ** (dd - 1), hi = 10 ** dd - 1;
+  return lo + Math.floor(r() * (hi - lo + 1));
+}
+function mathStageTopic(g: number, s: number): TopicDef {
+  const st = MATH_LADDER[g][s];
+  return {
+    id: `g${g}-n${s + 1}`,
+    name: STAGE_NAMES[s](st.d),
+    gen: (r) => {
+      const op = pickOf(r, st.ops);
+      if (op === "add") {
+        const a = mathNum(r, st.d), b = mathNum(r, st.d);
+        return { prompt: `${fmt(a)} + ${fmt(b)} = ?`, answer: a + b, steps: addSubSteps(a, b, "add"), visual: st.d === 1 ? dots(a) : undefined };
+      }
+      if (op === "sub") {
+        let a = mathNum(r, st.d), b = mathNum(r, st.d);
+        if (b > a) [a, b] = [b, a];
+        return { prompt: `${fmt(a)} − ${fmt(b)} = ?`, answer: a - b, steps: addSubSteps(a, b, "sub"), visual: st.d === 1 ? dots(a) : undefined };
+      }
+      if (op === "mul") {
+        const a = mathNum(r, st.d), b = mathNum(r, st.mulB);
+        return { prompt: `${fmt(a)} × ${fmt(b)} = ?`, answer: a * b, steps: mulSteps(a, b) };
+      }
+      // divisão exata: a = b × q
+      const b = mathNum(r, Math.min(st.mulB, 2));
+      const q = mathNum(r, Math.max(1, Math.min(st.d, 4)));
+      const a = b * q;
+      return { prompt: `${fmt(a)} ÷ ${fmt(b)} = ?`, answer: q, steps: divSteps(a, b, q, 0) };
+    },
+  };
+}
+function mathTopics(g: number): TopicDef[] {
+  return MATH_LADDER[g].map((_, s) => mathStageTopic(g, s));
+}
+const TOPICS: Record<number, TopicDef[]> = Object.fromEntries(
+  [1, 2, 3, 4, 5, 6].map((g) => [g, mathTopics(g)])
+);
+
+/* ================= MATÉRIAS EXTRAS (Kokugo, Português, Inglês) ================= */
+
+type JP = readonly [glyph: string, read: string, tip: string];
+
+const HIRAGANA: readonly JP[] = [
+  ["あ", "a", "O あ tem um nó no meio: lembra um 'a' com cachecol."],
+  ["い", "i", "Dois tracinhos para cima: o 'i' mais simples do hiragana."],
+  ["う", "u", "Um biquinho deitado fazendo 'uuu'."],
+  ["え", "e", "Parece um 'e' enfeitado com um bastão."],
+  ["お", "o", "Parece o あ, mas com a barriga de fora: é o 'o'."],
+  ["か", "ka", "Um 'ka' com um gancho de guindaste."],
+  ["き", "ki", "Tem uma chave desenhada: ki de chave."],
+  ["く", "ku", "Um bico de pássaro aberto: ku!"],
+  ["け", "ke", "Parece um cabo de vassoura apoiado."],
+  ["こ", "ko", "Duas linhas pequenas: ko."],
+  ["さ", "sa", "Um 'z' com uma antena: sa."],
+  ["し", "shi", "Um gancho que desce e vira: shi."],
+  ["た", "ta", "Um 't' com um '+': ta."],
+  ["て", "te", "Uma mãozinha apontando: te."],
+  ["と", "to", "Um prego com um pé: to."],
+  ["な", "na", "Um 'na' com nó duplo."],
+];
+const KATAKANA: readonly JP[] = [
+  ["ア", "a", "O katakana do 'a': só duas linhas retas."],
+  ["イ", "i", "Um 'i' de pessoa em pé."],
+  ["ウ", "u", "Igual ao う hiragana, mas sem curvas."],
+  ["エ", "e", "Três andares: é o 'e' de edifício."],
+  ["オ", "o", "Parece um 'o' com um mastro."],
+  ["カ", "ka", "O 'ka' reto, sem curva."],
+  ["キ", "ki", "A chave virada para os lados."],
+  ["ク", "ku", "Um bico só: ku."],
+  ["ケ", "ke", "Cabo de vassoura reto."],
+  ["コ", "ko", "Um quadradinho aberto: ko."],
+  ["サ", "sa", "O 'sa' com antena reta."],
+  ["ス", "su", "Um gancho com um nó: su."],
+];
+const KANJI_NUM: readonly JP[] = [
+  ["一", "ichi", "Uma linha horizontal: o número 1."],
+  ["二", "ni", "Duas linhas: o número 2."],
+  ["三", "san", "Três linhas: o número 3."],
+  ["四", "yon", "O 4 parece uma janela."],
+  ["五", "go", "O 5 com cinco traços."],
+  ["六", "roku", "O 6 parece um chapéu com pés."],
+  ["七", "nana", "O 7 parece um gancho cortando."],
+  ["八", "hachi", "Duas pernas abertas: o 8."],
+  ["九", "kyuu", "O 9 parece um bastão com gancho."],
+  ["十", "juu", "Uma cruz: dez!"],
+  ["白", "shiro", "O sol brilhando: branco."],
+  ["赤", "aka", "Um homem perto do fogo: vermelho."],
+];
+const KANJI_NATURE: readonly JP[] = [
+  ["人", "hito", "Uma pessoa andando: hito = pessoa."],
+  ["日", "hi", "Um quadrado com linha: sol ou dia."],
+  ["月", "tsuki", "A lua crescente dentro da caixa."],
+  ["山", "yama", "Três picos de montanha."],
+  ["川", "kawa", "Três linhas de rio correndo."],
+  ["空", "sora", "O céu: buraco + trabalho = sora."],
+  ["花", "hana", "Flor: grama debaixo, muda em cima."],
+  ["犬", "inu", "Cachorro: grande + ponto de lagrima."],
+  ["猫", "neko", "Gato: o radical do animal junto de 'flor'."],
+  ["魚", "sakana", "Peixe: cabeça, escamas e cauda."],
+];
+const KANJI_SCHOOL: readonly JP[] = [
+  ["学校", "gakkou", "Escola: aprender + lugar."],
+  ["先生", "sensei", "Professor: quem nasceu antes."],
+  ["学生", "gakusei", "Estudante: quem aprende a vida."],
+  ["友達", "tomodachi", "Amigo(s): junto + alcançar."],
+  ["ご飯", "gohan", "Arroz/refeição: honorífico + arroz cozido."],
+  ["電話", "denwa", "Telefone: eletricidade + conversa."],
+  ["時間", "jikan", "Hora: tempo + intervalo."],
+  ["車", "kuruma", "Carro: vista de cima com rodas."],
+  ["名前", "namae", "Nome: nome + frente."],
+  ["駅", "eki", "Estação de trem: cavaleiro + parada."],
+];
+const KANJI_TIME: readonly JP[] = [
+  ["月曜日", "getsuyoubi", "Segunda-feira: dia da lua."],
+  ["火曜日", "kayoubi", "Terça-feira: dia do fogo."],
+  ["水曜日", "suiyoubi", "Quarta-feira: dia da água."],
+  ["木曜日", "mokuyoubi", "Quinta-feira: dia da árvore."],
+  ["金曜日", "kinyoubi", "Sexta-feira: dia do ouro."],
+  ["今日", "kyou", "Hoje: agora + dia."],
+  ["明日", "ashita", "Amanhã: brilho + amanhã."],
+  ["半分", "hanbun", "Metade: dividir ao meio."],
+  ["毎日", "mainichi", "Todo dia: cada + dia."],
+  ["朝", "asa", "Manhã: sol entre a grama."],
+];
+const KOTOWAZA: readonly JP[] = [
+  ["花より団子", "Ana vai ao doce: prefere o prático ao bonito (bolinho melhor que flor).", "Dango (doce) vale mais que flor."],
+  ["十人十色", "Dez pessoas, dez cores: cada um tem seu gosto.", "Variedade de opiniões."],
+  ["一石二鳥", "Uma pedra, dois pássaros: resolver duas coisas de uma vez.", "Como 'matar dois coelhos'."],
+  ["猫の手も借りたい", "Quer até a pata do gato: está muito ocupado.", "Precisa de toda ajuda."],
+  ["猿も木から落ちる", "Até o macaco cai da árvore: todo mundo erra.", "Ninguém é perfeito."],
+  ["七転び八起き", "Caia sete vezes, levante oito: nunca desista.", "Persistência."],
+];
+
+/* ---- Português ---- */
+const SILABAS: readonly [string, number][] = [
+  ["bola", 2], ["sapato", 3], ["bala", 2], ["borboleta", 4], ["casa", 2], ["elefante", 4],
+  ["gato", 2], ["pipoca", 3], ["macaco", 3], ["livro", 2], ["escola", 3], ["banana", 3],
+  ["patinho", 3], ["flor", 1], ["sol", 1], ["computador", 4], ["professora", 4], ["amizade", 3],
+];
+const ORTOGRAFIA: readonly [string, string][] = [
+  ["c_sa", "a"], ["b_la", "o"], ["_anela", "j"], ["ga_o", "t"],
+  ["li_ro", "v"], ["me_a", "s"], ["borr_cha", "a"], ["es_ola", "c"],
+  ["ca_orro", "ch"], ["_irafa", "g"], ["_ebra", "z"], ["pe_xe", "i"],
+  ["quei_o", "j"], ["mo_hila", "c"], ["fogu_te", "e"], ["palha_o", "ç"],
+];
+const PLURAIS: readonly [string, string][] = [
+  ["pão", "pães"], ["mão", "mãos"], ["cidadão", "cidadãos"], ["animal", "animais"],
+  ["funil", "funis"], ["papel", "papéis"], ["lápis", "lápis"], ["ônibus", "ônibus"],
+  ["flor", "flores"], ["mar", "mares"], ["mel", "méis"], ["farol", "faróis"],
+  ["cão", "cães"], ["alemão", "alemães"], ["irmão", "irmãos"], ["qualquer", "quaisquer"],
+];
+const SINONIMOS: readonly [string, string][] = [
+  ["bonito", "belo"], ["rápido", "veloz"], ["feliz", "alegre"], ["esperto", "astuto"],
+  ["casa", "moradia"], ["começar", "iniciar"], ["falar", "dizer"], ["brincar", "divertir-se"],
+  ["medo", "temor"], ["antigo", "velho"], ["calmo", "tranquilo"], ["grande", "enorme"],
+];
+const ANTONIMOS: readonly [string, string][] = [
+  ["alto", "baixo"], ["cheio", "vazio"], ["quente", "frio"], ["claro", "escuro"],
+  ["forte", "fraco"], ["rico", "pobre"], ["sempre", "nunca"], ["dentro", "fora"],
+  ["subir", "descer"], ["alegre", "triste"], ["aberto", "fechado"], ["molhado", "seco"],
+];
+const ACENTUACAO: readonly [string, string[]][] = [
+  ["café", ["cafe", "cafê", "cáfe"]], ["sofá", ["sofa", "sôfa", "sofâ"]],
+  ["vírus", ["virus", "virús", "vírús"]], ["ônibus", ["onibus", "ónibus", "oníbus"]],
+  ["jabuti", ["jabutí", "jábuti", "jabutî"]], ["menina", ["menína", "mênina", "meninâ"]],
+  ["árvore", ["arvore", "àrvore", "arvóre"]], ["prato", ["prâtô", "prató", "pràto"]],
+];
+const CLASSES: readonly [string, string][] = [
+  ["correr", "verbo"], ["mesa", "substantivo"], ["bonito", "adjetivo"], ["pular", "verbo"],
+  ["cachorro", "substantivo"], ["alto", "adjetivo"], ["cantar", "verbo"], ["escola", "substantivo"],
+  ["pequeno", "adjetivo"], ["estudar", "verbo"], ["felicidade", "substantivo"], ["forte", "adjetivo"],
+];
+const ALFABETO = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"; // Alfabeto completo (26 letras)
+
+/* ---- Inglês ---- */
+type ENPair = readonly [en: string, pt: string];
+const EN_COLORS: readonly ENPair[] = [["red","vermelho"],["blue","azul"],["green","verde"],["yellow","amarelo"],["black","preto"],["white","branco"],["pink","rosa"],["orange","laranja"],["purple","roxo"],["brown","marrom"]];
+const EN_NUMBERS: readonly ENPair[] = [["one","um"],["two","dois"],["three","três"],["four","quatro"],["five","cinco"],["six","seis"],["seven","sete"],["eight","oito"],["nine","nove"],["ten","dez"],["eleven","onze"],["twelve","doze"]];
+const EN_ANIMALS: readonly ENPair[] = [["dog","cachorro"],["cat","gato"],["bird","pássaro"],["fish","peixe"],["horse","cavalo"],["cow","vaca"],["pig","porco"],["monkey","macaco"],["rabbit","coelho"],["bear","urso"],["lion","leão"],["turtle","tartaruga"]];
+const EN_FAMILY: readonly ENPair[] = [["mother","mãe"],["father","pai"],["brother","irmão"],["sister","irmã"],["grandmother","avó"],["grandfather","avô"],["uncle","tio"],["aunt","tia"],["son","filho"],["daughter","filha"]];
+const EN_SCHOOL: readonly ENPair[] = [["book","livro"],["pen","caneta"],["pencil","lápis"],["teacher","professor"],["student","aluno"],["desk","carteira"],["chair","cadeira"],["board","quadro"],["bag","mochila"],["eraser","borracha"]];
+const EN_FOOD: readonly ENPair[] = [["apple","maçã"],["bread","pão"],["milk","leite"],["water","água"],["rice","arroz"],["egg","ovo"],["cake","bolo"],["juice","suco"],["cheese","queijo"],["fish","peixe"]];
+const EN_VERBS: readonly ENPair[] = [["run","correr"],["eat","comer"],["sleep","dormir"],["drink","beber"],["read","ler"],["write","escrever"],["play","brincar"],["jump","pular"],["swim","nadar"],["walk","andar"]];
+const EN_DAYS: readonly ENPair[] = [["Monday","segunda"],["Tuesday","terça"],["Wednesday","quarta"],["Thursday","quinta"],["Friday","sexta"],["Saturday","sábado"],["Sunday","domingo"],["January","janeiro"],["July","julho"],["December","dezembro"]];
+const EN_PREP: readonly [string, string, string[]][] = [ // frase com ___, resposta, distratores
+  ["The cat is ___ the box.", "in", ["on", "under", "over"]],
+  ["The book is ___ the table.", "on", ["in", "at", "of"]],
+  ["The ball is ___ the chair.", "under", ["on", "between", "up"]],
+  ["I go ___ school every day.", "to", ["for", "at", "in"]],
+  ["She is ___ home.", "at", ["to", "on", "under"]],
+  ["The picture is ___ the wall.", "on", ["in", "at", "between"]],
+  ["We walk ___ the park.", "in", ["on", "at", "to"]],
+  ["He is sitting ___ his friend.", "next to", ["under", "on", "off"]],
+];
+const EN_PAST: readonly [string, string][] = [
+  ["go", "went"], ["eat", "ate"], ["run", "ran"], ["see", "saw"], ["take", "took"],
+  ["make", "made"], ["buy", "bought"], ["sleep", "slept"], ["drink", "drank"], ["give", "gave"],
+  ["write", "wrote"], ["read", "read"],
+];
+
+/* ---------------- geradores de texto ---------------- */
+function jpReadGen(pairs: readonly JP[]): (r: Rnd) => GenCore {
+  return (r) => {
+    const [g, rd, tip] = pickOf(r, pairs);
+    const wrong = pairs.filter((p) => p[1] !== rd).map((p) => p[1]);
+    if (r() < 0.5) {
+      return { prompt: `Como se lê este caractere?`, visual: glyph(g), answerText: rd, wrong, steps: [{ text: `${tip} Lê-se "${rd}".` }] };
+    }
+    return { prompt: `Qual caractere lê-se "${rd}"?`, answerText: g, wrong: pairs.filter((p) => p[0] !== g).map((p) => p[0]), steps: [{ text: `${tip} O caractere é ${g}.` }] };
+  };
+}
+function jpMeaningGen(pairs: readonly JP[]): (r: Rnd) => GenCore {
+  const tips: Record<string, string> = Object.fromEntries(pairs.map((p) => [p[0], p[2]]));
+  return (r) => {
+    const [g, rd] = pickOf(r, pairs);
+    const wrong = pairs.filter((p) => p[0] !== g).map((p) => p[0]);
+    return { prompt: `Qual palavra significa "${rd}"?`, answerText: g, wrong, steps: [{ text: `${tips[g]} Resposta: ${g} (${rd}).` }] };
+  };
+}
+function kotowazaGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const k = pickOf(r, KOTOWAZA);
+    const wrong = KOTOWAZA.filter((x) => x !== k).map((x) => x[1]);
+    return { prompt: `O que significa 「${k[0]}」?`, visual: glyph(k[0], 3), answerText: k[1], wrong, steps: [{ text: `Lembre-se: ${k[2]}` }] };
+  };
+}
+function ptNextLetterGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const i = Math.floor(r() * (ALFABETO.length - 1));
+    const cur = ALFABETO[i], next = ALFABETO[i + 1];
+    const wrong = ALFABETO.split("").filter((l) => l !== next && l !== cur).slice(0, 8);
+    return { prompt: `Qual letra vem depois do ${cur}?`, visual: glyph(cur), answerText: next, wrong, steps: [{ text: `Recite o alfabeto a partir do ${cur}: ${ALFABETO.slice(i, i + 3).split("").join(", ")}… A próxima é ${next}.` }] };
+  };
+}
+function ptSilabaGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const [w, n] = pickOf(r, SILABAS);
+    const opts = [2, 3, 4].filter((x) => x !== n);
+    return { prompt: `Quantas sílabas tem "${w}"?`, visual: glyph(w.toUpperCase(), 2.4), answerText: String(n), wrong: opts.map(String), steps: [{ text: `Fale devagar batendo palma em cada sílaba de "${w}": são ${n}.` }] };
+  };
+}
+function ptOrtoGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const [masked, letter] = pickOf(r, ORTOGRAFIA);
+    const full = masked.replace("_", letter);
+    const wrong = ["a", "e", "i", "o", "u", "s", "z", "ç", "j", "g"].filter((l) => l !== letter).slice(0, 8);
+    return { prompt: `Complete a palavra: ${glyph(masked.replace("_", "__"), 2.6)}`, answerText: letter, wrong, steps: [{ text: `A palavra completa é "${full}". A letra que falta é "${letter}".` }] };
+  };
+}
+function ptPluralGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const [s, p] = pickOf(r, PLURAIS);
+    const wrong = PLURAIS.filter((x) => x[1] !== p && x[1] !== x[0]).map((x) => x[1]).slice(0, 8);
+    return { prompt: `Qual é o plural de "${s}"?`, answerText: p, wrong, steps: [{ text: `"${s}" vira "${p}" no plural.` }] };
+  };
+}
+function ptSinAntGen(pairs: readonly [string, string][], kind: "sin" | "ant"): (r: Rnd) => GenCore {
+  return (r) => {
+    const [a, b] = pickOf(r, pairs);
+    const label = kind === "sin" ? "um sinônimo de" : "o contrário de";
+    const wrong = pairs.filter((x) => x[1] !== b).map((x) => x[1]).slice(0, 8);
+    return { prompt: `Escolha ${label} "${a}"`, answerText: b, wrong, steps: [{ text: `"${a}" ↔ "${b}".` }] };
+  };
+}
+function ptAcentoGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const [ok, bad] = pickOf(r, ACENTUACAO);
+    const wrong = [...bad];
+    return { prompt: `Qual está escrita corretamente?`, answerText: ok, wrong, steps: [{ text: `A grafia certa é "${ok}".` }] };
+  };
+}
+function ptClasseGen(): (r: Rnd) => GenCore {
+  const classes = ["substantivo", "verbo", "adjetivo"];
+  return (r) => {
+    const [w, cls] = pickOf(r, CLASSES);
+    const wrong = classes.filter((c) => c !== cls);
+    return { prompt: `Na frase "Eu ${w === "correr" ? "gosto de correr" : `vejo um(a) ${w}`} muito bonito(a)", qual classe é "${w}"?`, answerText: cls, wrong, steps: [{ text: `"${w}" é ${cls === "verbo" ? "uma ação" : cls === "substantivo" ? "uma coisa/ser" : "uma característica"}: ${cls}.` }] };
+  };
+}
+function enVocabGen(pairs: readonly ENPair[], tema: string): (r: Rnd) => GenCore {
+  return (r) => {
+    const [en, pt] = pickOf(r, pairs);
+    const wrong = pairs.filter((p) => p[0] !== en).map((p) => (r() < 0.5 ? p[1] : p[0]));
+    if (r() < 0.5) {
+      return { prompt: `Como se diz "${pt}" em inglês? (${tema})`, answerText: en, wrong, steps: [{ text: `"${pt}" em inglês é "${en}".` }] };
+    }
+    return { prompt: `O que significa "${en}"? (${tema})`, answerText: pt, wrong, steps: [{ text: `"${en}" significa "${pt}".` }] };
+  };
+}
+function enPrepGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const [sent, ans, bad] = pickOf(r, EN_PREP);
+    return { prompt: sent.replace("___", "_____"), answerText: ans, wrong: bad, steps: [{ text: `A frase completa: "${sent.replace("___", ans)}"` }] };
+  };
+}
+function enPastGen(): (r: Rnd) => GenCore {
+  return (r) => {
+    const [base, past] = pickOf(r, EN_PAST);
+    const wrong = EN_PAST.filter((p) => p[1] !== past).map((p) => p[1]);
+    return { prompt: `Qual é o passado de "${base}"?`, answerText: past, wrong, steps: [{ text: `${base} → ${past} (passado simples irregular).` }] };
+  };
+}
+
+const KOKU_TOPICS: Record<number, TopicDef[]> = {
+  1: [
+    { id: "k1_hira", name: "Hiragana：leitura", gen: jpReadGen(HIRAGANA) },
+  ],
+  2: [
+    { id: "k2_kata", name: "Katakana：leitura", gen: jpReadGen(KATAKANA) },
+    { id: "k2_kanji", name: "Kanji dos números", gen: jpReadGen(KANJI_NUM) },
+  ],
+  3: [
+    { id: "k3_natureza", name: "Kanji da natureza", gen: jpReadGen(KANJI_NATURE) },
+  ],
+  4: [
+    { id: "k4_escola", name: "Palavras da escola", gen: jpMeaningGen(KANJI_SCHOOL) },
+  ],
+  5: [
+    { id: "k5_tempo", name: "Palavras do tempo", gen: jpMeaningGen(KANJI_TIME) },
+  ],
+  6: [
+    { id: "k6_kotowaza", name: "Provérbios（ことわざ）", gen: kotowazaGen() },
+  ],
+};
+const PORT_TOPICS: Record<number, TopicDef[]> = {
+  1: [{ id: "pt1_alfa", name: "O alfabeto", gen: ptNextLetterGen() }],
+  2: [{ id: "pt2_silaba", name: "Sílabas", gen: ptSilabaGen() }],
+  3: [{ id: "pt3_orto", name: "Complete a palavra", gen: ptOrtoGen() }],
+  4: [{ id: "pt4_plural", name: "Plurais", gen: ptPluralGen() }],
+  5: [
+    { id: "pt5_sino", name: "Sinônimos", gen: ptSinAntGen(SINONIMOS, "sin") },
+    { id: "pt5_acento", name: "Acentuação", gen: ptAcentoGen() },
+  ],
+  6: [
+    { id: "pt6_classe", name: "Classes de palavras", gen: ptClasseGen() },
+    { id: "pt6_ant", name: "Antônimos", gen: ptSinAntGen(ANTONIMOS, "ant") },
+  ],
+};
+const ENGL_TOPICS: Record<number, TopicDef[]> = {
+  1: [
+    { id: "en1_cores", name: "Colors：cores", gen: enVocabGen(EN_COLORS, "cores") },
+    { id: "en1_num", name: "Numbers：números", gen: enVocabGen(EN_NUMBERS, "números") },
+  ],
+  2: [
+    { id: "en2_animais", name: "Animals：animais", gen: enVocabGen(EN_ANIMALS, "animais") },
+    { id: "en2_familia", name: "Family：família", gen: enVocabGen(EN_FAMILY, "família") },
+  ],
+  3: [
+    { id: "en3_escola", name: "School objects", gen: enVocabGen(EN_SCHOOL, "escola") },
+    { id: "en3_comida", name: "Food：comida", gen: enVocabGen(EN_FOOD, "comida") },
+  ],
+  4: [
+    { id: "en4_verbos", name: "Verbs：verbos", gen: enVocabGen(EN_VERBS, "verbos") },
+    { id: "en4_dias", name: "Days & months", gen: enVocabGen(EN_DAYS, "dias/meses") },
+  ],
+  5: [{ id: "en5_prep", name: "Preposições", gen: enPrepGen() }],
+  6: [{ id: "en6_past", name: "Passado simples", gen: enPastGen() }],
+};
+/* ---------------- fases e banco ---------------- */
+const SEED = 20260826;
+
+export type SubjectId = "math" | "koku" | "port" | "engl";
+interface SubjectDef {
+  id: SubjectId; label: string; jp: string; icon: string;
+  topics: Record<number, TopicDef[]>;
+  phasesPerGrade: number; // matemática: 5 níveis × 10 fases
+  qpp: number;            // questões por fase
+  prefix: string;         // "" mantém os ids antigos da matemática
+}
+export const SUBJECTS: readonly SubjectDef[] = [
+  { id: "math", label: "Matemática", jp: "算数", icon: "🔢", topics: TOPICS, phasesPerGrade: 50, qpp: 50, prefix: "" },
+  { id: "koku", label: "Kokugo", jp: "国語", icon: "🈁", topics: KOKU_TOPICS, phasesPerGrade: 50, qpp: 2500, prefix: "k" },
+  { id: "port", label: "Português", jp: "ポルトガル語", icon: "🇧🇷", topics: PORT_TOPICS, phasesPerGrade: 50, qpp: 2500, prefix: "t" },
+  { id: "engl", label: "Inglês", jp: "英語", icon: "🇺🇸", topics: ENGL_TOPICS, phasesPerGrade: 50, qpp: 2500, prefix: "e" },
+];
+
+export function buildPhases(subject: SubjectId): Phase[] {
+  const def = SUBJECTS.find((s) => s.id === subject) ?? SUBJECTS[0];
+  const phases: Phase[] = [];
+  for (const gradeStr of Object.keys(def.topics)) {
+    const grade = +gradeStr;
+    const topics = def.topics[grade];
+    const nPhases = def.phasesPerGrade;
+    for (let p = 0; p < nPhases; p++) {
+      const topic = topics[Math.min(topics.length - 1, Math.floor(p / 10))];
+      const phase: Phase = { id: `${def.prefix}g${grade}-f${p + 1}`, grade, index: p + 1, topicId: topic.id, problems: [], qpp: def.qpp };
+      registerGen(phase, topic, def.qpp);
+      phases.push(phase);
+    }
+  }
+  return phases;
+}
+
+/* problemas são gerados na primeira vez que a fase abre (banco leve no boot) */
+const PHASE_GEN = new WeakMap<Phase, () => void>();
+function registerGen(phase: Phase, topic: TopicDef, qpp: number) {
+  let seed = 0;
+  for (let i = 0; i < phase.id.length; i++) seed = (seed * 31 + phase.id.charCodeAt(i)) >>> 0;
+  PHASE_GEN.set(phase, () => {
+    const rnd = mulberry32(seed);
+    const seen = new Set<string>();
+    const problems: Problem[] = [];
+    let guard = 0;
+    while (problems.length < qpp && guard++ < qpp * 60) {
+      const core = topic.gen(rnd);
+      const key = `${core.prompt}:${core.answerText ?? core.answer}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let choices: string[];
+      if (core.answerText && core.wrong) {
+        choices = mkTextChoices(rnd, core.answerText, core.wrong);
+      } else {
+        const ans = core.answer ?? 0;
+        choices = mkChoices(rnd, ans, Math.max(2, Math.round(ans * 0.1)));
+      }
+      problems.push({
+        id: `${topic.id}:${problems.length}`,
+        grade: phase.grade,
+        topicId: topic.id,
+        op: topic.op,
+        prompt: core.prompt,
+        answer: core.answer ?? 0,
+        answerText: core.answerText,
+        choices,
+        steps: core.steps,
+        visual: core.visual,
+      });
+    }
+    phase.problems = problems;
+  });
+}
+export function ensureProblems(phase: Phase): Problem[] {
+  if (!phase.problems.length) PHASE_GEN.get(phase)?.();
+  return phase.problems;
+}
+
+const NAME_BY_TOPIC: Record<string, string> = Object.fromEntries(
+  SUBJECTS.flatMap((s) => Object.values(s.topics).flatMap((ts) => ts.map((t) => [t.id, t.name] as const)))
+);
+export function topicName(id: string): string {
+  return NAME_BY_TOPIC[id] ?? id;
+}

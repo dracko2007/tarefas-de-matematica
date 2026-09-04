@@ -1,0 +1,15 @@
+{
+  "name": "tarefas-de-matematica",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/app.ts --bundle --format=iife --outfile=app.js",
+    "watch": "esbuild src/app.ts --bundle --format=iife --outfile=app.js --watch",
+    "server": "node server.js",
+    "start": "node server.js",
+    "dev": "node server.js & npm run watch"
+  },
+  "engines": { "node": ">=18" },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
