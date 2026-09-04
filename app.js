@@ -2107,26 +2107,57 @@
   function onVoiceStatusChange(cb) {
     voiceStatusListener = cb;
   }
+  var audioCache = /* @__PURE__ */ new Map();
+  var voiceMode = "online";
   async function speak(text, lang = "en-US") {
     try {
       if (lastAudio) {
         lastAudio.pause();
         lastAudio = null;
       }
-      const res = await fetch(`${API_BASE}/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(text)}`);
-      if (res.ok) {
-        const blob = await res.blob();
+      const cacheKey = `${lang}:${text}`;
+      if (audioCache.has(cacheKey)) {
+        const blob = audioCache.get(cacheKey);
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         lastAudio = audio;
         audio.onended = () => URL.revokeObjectURL(url);
         await audio.play();
-        voiceStatusListener?.("online");
+        if (voiceMode !== "online") {
+          voiceMode = "online";
+          voiceStatusListener?.("online");
+        }
         return;
       }
-    } catch {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(`${API_BASE}/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(text)}`);
+          if (res.ok) {
+            const blob = await res.blob();
+            audioCache.set(cacheKey, blob);
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            lastAudio = audio;
+            audio.onended = () => URL.revokeObjectURL(url);
+            await audio.play();
+            if (voiceMode !== "online") {
+              voiceMode = "online";
+              voiceStatusListener?.("online");
+            }
+            return;
+          }
+        } catch (e) {
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 200 * Math.pow(2, attempt)));
+          continue;
+        }
+      }
+    } catch (e) {
+      console.debug("TTS fallback triggered:", e instanceof Error ? e.message : String(e));
     }
-    voiceStatusListener?.("fallback");
+    if (voiceMode !== "fallback") {
+      voiceMode = "fallback";
+      voiceStatusListener?.("fallback");
+    }
     speakBrowser(text, lang);
   }
   var SUBJECTS = [
