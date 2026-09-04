@@ -6,6 +6,7 @@ import {
 import { SpeechRecognizer } from "./speechModule";
 import { PronunciationDetector } from "./pronunciationDetector";
 import { initTutorUI, showTutorForProblem } from "./tutorUI";
+import { showDashboard } from "./dashboard";
 
 /* ---------------- aviso de voz em fallback ---------------- */
 let voiceFallbackToastShown = false;
@@ -2860,6 +2861,13 @@ function renderParent() {
         ev.stopPropagation();
         renderDash(kid.id);
         show("screen-dash");
+        // Mostra dashboard analytics de performance
+        try {
+          const kpData = loadProgress(kid.id);
+          showDashboard(kpData);
+        } catch (e) {
+          console.warn("Dashboard unavailable:", e);
+        }
       };
     }
     const unlockChk = card.querySelector<HTMLInputElement>("input[data-unlock-kid]");
