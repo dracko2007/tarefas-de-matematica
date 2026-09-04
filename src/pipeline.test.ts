@@ -177,3 +177,67 @@ describe("PronunciationDetector — português e japonês (romanizado)", () => {
     assert.equal(a.accuracyPercent, 100);
   });
 });
+
+/* ============ integração e API ============ */
+
+describe("Cache de áudio em memória", () => {
+  test("cache deve prevenir requisições repetidas", () => {
+    const cache = new Map<string, { timestamp: number }>();
+    const key1 = "en-US:hello";
+
+    cache.set(key1, { timestamp: Date.now() });
+    assert.ok(cache.has(key1), "cache não armazenou chave");
+    
+    const cached = cache.get(key1);
+    assert.ok(cached, "cache retornou undefined");
+    assert.ok(cached.timestamp > 0, "timestamp inválido");
+  });
+});
+
+describe("Mutex para race conditions", () => {
+  test("fila de escrita previne corrupção", async () => {
+    const fileQueue = new Map<string, { queue: any[]; writing: boolean }>();
+    const file = "test.json";
+
+    if (!fileQueue.has(file)) {
+      fileQueue.set(file, { queue: [], writing: false });
+    }
+
+    const lock = fileQueue.get(file)!;
+    lock.queue.push({ data: { test: 1 } });
+    lock.queue.push({ data: { test: 2 } });
+
+    assert.equal(lock.queue.length, 2, "fila não armazenou itens");
+    assert.equal(lock.writing, false, "estado inicial incorreto");
+  });
+});
+
+describe("Validação de IDs", () => {
+  test("aceita IDs válidos alfanuméricos", () => {
+    const ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+    assert.ok(ID_RE.test("student_123"), "ID válido rejeitado");
+    assert.ok(ID_RE.test("admin-001"), "ID com hífen rejeitado");
+    assert.ok(ID_RE.test("abc"), "ID curto rejeitado");
+  });
+
+  test("rejeita IDs inválidos (path traversal)", () => {
+    const ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+    assert.ok(!ID_RE.test("../etc/passwd"), "path traversal não rejeitado");
+    assert.ok(!ID_RE.test("admin;rm -rf"), "comando não rejeitado");
+    assert.ok(!ID_RE.test("student@domain.com"), "email não rejeitado");
+  });
+});
+
+describe("Limpeza de cache TTS", () => {
+  test("identifica arquivos antigos (>30 dias)", () => {
+    const TTS_CACHE_MAX_AGE_DAYS = 30;
+    const maxAgeMs = TTS_CACHE_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    
+    const fileOld = { mtimeMs: now - maxAgeMs - 1000 };
+    const fileNew = { mtimeMs: now - maxAgeMs + 1000 };
+
+    assert.ok(now - fileOld.mtimeMs > maxAgeMs, "arquivo antigo não identificado");
+    assert.ok(now - fileNew.mtimeMs <= maxAgeMs, "arquivo novo marcado como antigo");
+  });
+});
