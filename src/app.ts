@@ -1,8 +1,28 @@
 // app.ts — motor do jogo: fases, vidas, timer, avaliação, anzan, matérias, campeonato e tutor
 import {
-  buildPhases, topicName, SUBJECTS, ensureProblems, speak, API_BASE,
+  buildPhases, topicName, SUBJECTS, ensureProblems, speak, API_BASE, onVoiceStatusChange,
   type Phase, type Problem, type SubjectId,
 } from "./gen";
+import { SpeechRecognizer } from "./speechModule";
+import { PronunciationDetector } from "./pronunciationDetector";
+
+/* ---------------- aviso de voz em fallback ---------------- */
+let voiceFallbackToastShown = false;
+function showVoiceFallbackToast() {
+  if (voiceFallbackToastShown) return;
+  voiceFallbackToastShown = true;
+  const el = document.createElement("div");
+  el.className = "voice-fallback-toast";
+  el.textContent = "🔈 Voz online indisponível — usando a voz do sistema. Rode o servidor (iniciar_servidor) para a voz completa.";
+  document.body.appendChild(el);
+  setTimeout(() => {
+    el.classList.add("voice-fallback-toast-out");
+    setTimeout(() => el.remove(), 400);
+  }, 6000);
+}
+onVoiceStatusChange((status) => {
+  if (status === "fallback") showVoiceFallbackToast();
+});
 
 /* ---------------- perfis e estado persistente ---------------- */
 interface DayState {
@@ -1375,6 +1395,65 @@ function updateBreakTimerDisplay() {
   }
 }
 
+/* ---------------- prática de fala (microfone) — só inglês e kokugo ---------------- */
+// Usa SpeechRecognizer isolado (não SpeechExerciseEngine) para não disparar a voz
+// robótica do sistema antes de gravar — a matéria já foi lida em voz alta (Google) ao
+// abrir a pergunta, o microfone serve só para capturar a tentativa do aluno.
+let micRecognizer: SpeechRecognizer | null = null;
+function setupMicPractice(q: Problem) {
+  const micBtn = $("btn-mic") as HTMLButtonElement;
+  const feedbackEl = $("mic-feedback") as HTMLDivElement;
+  feedbackEl.hidden = true;
+  feedbackEl.className = "mic-feedback";
+  micBtn.classList.remove("mic-listening");
+  micRecognizer?.abort();
+  micRecognizer = null;
+
+  const micLang = getSubjectLang(CURRENT_SUBJ) as "en-US" | "pt-BR" | "ja-JP";
+  const supportsMic = (CURRENT_SUBJ === "engl" || CURRENT_SUBJ === "koku")
+    && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  if (!supportsMic) { micBtn.hidden = true; return; }
+
+  const expected = q.speakAnswer ?? q.answerText ?? String(q.answer);
+  micBtn.hidden = false;
+  micBtn.onclick = () => {
+    if (micRecognizer) { micRecognizer.stop(); return; }
+    feedbackEl.hidden = true;
+    micBtn.classList.add("mic-listening");
+    try {
+      micRecognizer = new SpeechRecognizer({ language: micLang, interimResults: false });
+      micRecognizer.setResultCallback((result) => {
+        micBtn.classList.remove("mic-listening");
+        micRecognizer = null;
+        const detector = new PronunciationDetector(micLang);
+        const analysis = detector.analyze(expected, result.transcript);
+        feedbackEl.hidden = false;
+        feedbackEl.className = "mic-feedback " + (analysis.accuracyPercent >= 85 ? "mic-ok" : analysis.accuracyPercent >= 60 ? "mic-warn" : "mic-bad");
+        const heard = result.transcript ? `Você disse: "${result.transcript}"` : "Não entendi o que você disse.";
+        feedbackEl.innerHTML = `<span class="mic-accuracy">${analysis.accuracyPercent}%</span> · ${heard}${analysis.suggestions[0] ? ` — ${analysis.suggestions[0]}` : ""}`;
+      });
+      micRecognizer.setErrorCallback((err) => {
+        micBtn.classList.remove("mic-listening");
+        micRecognizer = null;
+        feedbackEl.hidden = false;
+        feedbackEl.className = "mic-feedback mic-bad";
+        feedbackEl.textContent = err;
+      });
+      micRecognizer.setEndCallback(() => {
+        micBtn.classList.remove("mic-listening");
+        micRecognizer = null;
+      });
+      micRecognizer.start();
+    } catch (e) {
+      micBtn.classList.remove("mic-listening");
+      micRecognizer = null;
+      feedbackEl.hidden = false;
+      feedbackEl.className = "mic-feedback mic-bad";
+      feedbackEl.textContent = String((e as Error).message ?? e);
+    }
+  };
+}
+
 function renderQuestion() {
   if (!L) return;
   if (!L.queue.length) {
@@ -1408,7 +1487,10 @@ function renderQuestion() {
   const listenBtn = $("btn-listen-again") as HTMLButtonElement;
   listenBtn.hidden = false;
   listenBtn.onclick = () => speak(cleanPrompt, lang);
-  if (q.speakPrompt) speak(q.speakPrompt, lang);
+  // Lê o enunciado automaticamente nas 4 matérias (antes só inglês/kokugo liam sozinhos).
+  speak(cleanPrompt, lang);
+
+  setupMicPractice(q);
 
   for (const c of q.choices) {
     const b = document.createElement("button");
@@ -1417,8 +1499,10 @@ function renderQuestion() {
     b.onclick = () => {
       // q.speakAnswer carrega o glifo japonês real; sem isso o app falava o
       // rótulo do botão (às vezes em português) com voz japonesa.
+      // Sem esses campos, fala a própria alternativa clicada no idioma da matéria
+      // (mesma paridade aplicada ao enunciado).
       if (q.speakAnswer) speak(q.speakAnswer, "ja-JP");
-      else if (q.speakAnswerLang) speak(c, q.speakAnswerLang);
+      else speak(c, q.speakAnswerLang ?? getSubjectLang(CURRENT_SUBJ));
       answer(c, b);
     };
     box.appendChild(b);

@@ -73,6 +73,8 @@ export class SpeechRecognizer {
       const errorMessages: Record<string, string> = {
         "no-speech": "Nenhuma fala detectada. Tente novamente.",
         "audio-capture": "Nenhum microfone disponível.",
+        "not-allowed": "Permissão de microfone negada. Autorize o microfone nas configurações do navegador para praticar a fala.",
+        "service-not-allowed": "O navegador bloqueou o acesso ao microfone.",
         "network": "Erro de rede.",
         "aborted": "Reconhecimento abortado.",
       };

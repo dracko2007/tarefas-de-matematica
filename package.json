@@ -6,7 +6,9 @@
     "watch": "esbuild src/app.ts --bundle --format=iife --outfile=app.js --watch",
     "server": "node server.js",
     "start": "node server.js",
-    "dev": "node server.js & npm run watch"
+    "dev": "node server.js & npm run watch",
+    "build:test": "esbuild src/pipeline.test.ts --bundle --format=esm --platform=node --outfile=dist/pipeline.test.mjs",
+    "test": "npm run build:test && node --test dist/pipeline.test.mjs"
   },
   "engines": { "node": ">=18" },
   "devDependencies": {

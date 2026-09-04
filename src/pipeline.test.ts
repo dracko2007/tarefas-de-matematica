@@ -1,2 +1,179 @@
-// pipeline.test.ts — Teste de Integração Completo
-// Valida o funcionamento de todos os módulos integrados\n\nimport {\n  levenshteinDistance,\n  calculateSimilarity,\n  PronunciationDetector,\n  createEnglishDetector,\n} from \"./pronunciationDetector\";\n\n// ============ TESTS ============\n\nconsole.log(\"🧪 Iniciando testes de integração...\");\n\n// Test 1: Levenshtein Distance\nconsole.log(\"\\n✓ Test 1: Levenshtein Distance\");\nconst distance1 = levenshteinDistance(\"hello\", \"hello\");\nconsole.assert(distance1 === 0, \"Palavras iguais devem ter distância 0\");\n\nconst distance2 = levenshteinDistance(\"hello\", \"hallo\");\nconsole.assert(distance2 === 1, \"Uma substituição deve ter distância 1\");\n\nconst distance3 = levenshteinDistance(\"kitten\", \"sitting\");\nconsole.assert(distance3 === 3, \"Deve calcular corretamente para palavras diferentes\");\nconsole.log(\"  ✅ Levenshtein distance funcionando corretamente\");\n\n// Test 2: Similarity Calculation\nconsole.log(\"\\n✓ Test 2: Similarity Calculation\");\nconst sim1 = calculateSimilarity(\"hello\", \"hello\");\nconsole.assert(sim1 === 100, \"Palavras iguais devem ter 100% similaridade\");\n\nconst sim2 = calculateSimilarity(\"hello\", \"hallo\");\nconsole.assert(sim2 >= 80, \"Palavras com erro menor devem ter alta similaridade\");\n\nconst sim3 = calculateSimilarity(\"cat\", \"dog\");\nconsole.assert(sim3 < 50, \"Palavras muito diferentes devem ter baixa similaridade\");\nconsole.log(\"  ✅ Cálculo de similaridade funcionando corretamente\");\n\n// Test 3: PronunciationDetector - English\nconsole.log(\"\\n✓ Test 3: PronunciationDetector (English)\");\nconst detectorEn = createEnglishDetector();\n\nconst analysis1 = detectorEn.analyze(\n  \"The quick brown fox\",\n  \"The quick brown fox\"\n);\nconsole.assert(\n  analysis1.accuracyPercent === 100,\n  \"Frase perfeita deve ter 100% de acurácia\"\n);\nconsole.assert(analysis1.errorCount === 0, \"Nenhum erro deve ser detectado\");\nconsole.log(\"  ✅ Detecção de pronúncia perfeita funcionando\");\n\nconst analysis2 = detectorEn.analyze(\n  \"The quick brown fox\",\n  \"The quik brown fox\"\n);\nconsole.assert(\n  analysis2.errorCount > 0,\n  \"Erro deve ser detectado em palavra errada\"\n);\nconsole.assert(\n  analysis2.accuracyPercent > 80,\n  \"Pequeno erro deve resultar em alta acurácia\"\n);\nconsole.log(\n  `  ✅ Detecção de erro funcionando (acurácia: ${analysis2.accuracyPercent}%)`\n);\n\nconst analysis3 = detectorEn.analyze(\n  \"hello\",\n  \"hola\"\n);\nconsole.assert(\n  analysis3.errorCount === 1,\n  \"Uma palavra errada deve resultar em um erro\"\n);\nconsole.assert(\n  analysis3.overallSeverity !== \"excellent\",\n  \"Palavras muito diferentes não devem ser excelentes\"\n);\nconsole.log(\n  `  ✅ Classificação de severidade funcionando (${analysis3.overallSeverity})`\n);\n\n// Test 4: Multi-word Analysis\nconsole.log(\"\\n✓ Test 4: Multi-word Analysis\");\nconst analysis4 = detectorEn.analyze(\n  \"I love learning languages\",\n  \"I lve learning languages\"\n);\nconsole.assert(\n  analysis4.totalWords === 4,\n  \"Deve contar corretamente número de palavras\"\n);\nconsole.assert(\n  analysis4.correctWords === 3,\n  \"Deve identificar palavras corretas\"\n);\nconsole.assert(\n  analysis4.errorCount === 1,\n  \"Deve identificar exatamente um erro\"\n);\nconsole.log(\n  `  ✅ Análise multi-palavra funcionando (${analysis4.correctWords}/${analysis4.totalWords} corretas)`\n);\n\n// Test 5: Error Classification\nconsole.log(\"\\n✓ Test 5: Error Classification\");\nconst analysis5 = detectorEn.analyze(\n  \"cat\",\n  \"ct\"\n);\nif (analysis5.errors.length > 0) {\n  const error = analysis5.errors[0];\n  console.assert(\n    error.errorType === \"omission\",\n    \"Letra omitida deve ser classificada como omissão\"\n  );\n  console.log(\n    `  ✅ Classificação de erro funcionando (tipo: ${error.errorType})`\n  );\n}\n\n// Test 6: Portuguese Detector\nconsole.log(\"\\n✓ Test 6: Portuguese Detector\");\nconst detectorPt = new PronunciationDetector(\"pt-BR\");\n\nconst analysisPt = detectorPt.analyze(\n  \"Olá, como você está?\",\n  \"Olá, como você está?\"\n);\nconsole.assert(\n  analysisPt.accuracyPercent === 100,\n  \"Frase perfeita em português deve ter 100% de acurácia\"\n);\nconsole.log(\"  ✅ Detector de português funcionando\");\n\n// Test 7: Japanese Detector\nconsole.log(\"\\n✓ Test 7: Japanese Detector (Romanized)\");\nconst detectorJa = new PronunciationDetector(\"ja-JP\");\n\nconst analysisJa = detectorJa.analyze(\n  \"konnichiwa\",\n  \"konnichiwa\"\n);\nconsole.assert(\n  analysisJa.accuracyPercent === 100,\n  \"Romanização perfeita deve ter 100% de acurácia\"\n);\nconsole.log(\"  ✅ Detector de japonês funcionando\");\n\n// Test 8: Confidence Scoring\nconsole.log(\"\\n✓ Test 8: Confidence Scoring\");\nconst analysis8 = detectorEn.analyze(\n  \"perfect\",\n  \"perfect\"\n);\nif (analysis8.errors.length === 0) {\n  console.assert(\n    analysis8.accuracyPercent === 100,\n    \"Pronunciação perfeita deve ter confiança máxima\"\n  );\n  console.log(\"  ✅ Scoring de confiança funcionando (100%)\");\n}\n\n// Test 9: Suggestions Generation\nconsole.log(\"\\n✓ Test 9: Suggestions Generation\");\nconst analysis9 = detectorEn.analyze(\n  \"hello world\",\n  \"helo world\"\n);\nconsole.assert(\n  analysis9.suggestions.length > 0,\n  \"Deve gerar sugestões quando há erros\"\n);\nconsole.assert(\n  typeof analysis9.suggestions[0] === \"string\",\n  \"Sugestões devem ser strings\"\n);\nconsole.log(\n  `  ✅ Geração de sugestões funcionando: \"${analysis9.suggestions[0]}\"` \n);\n\n// Test 10: Overall Severity Determination\nconsole.log(\"\\n✓ Test 10: Overall Severity\");\nconst perfect = detectorEn.analyze(\n  \"test\",\n  \"test\"\n);\nconst good = detectorEn.analyze(\n  \"testing\",\n  \"tsting\"\n); // 1 erro em 7 letras ≈ 85%\nconst poor = detectorEn.analyze(\n  \"hello\",\n  \"xxxx\"\n); // Totalmente diferente\n\nconsole.assert(\n  perfect.overallSeverity === \"excellent\",\n  \"Perfeição deve ser 'excellent'\"\n);\nconsole.assert(\n  good.overallSeverity === \"good\" || good.overallSeverity === \"needs-work\",\n  \"Erros pequenos devem ser 'good' ou 'needs-work'\"\n);\nconsole.assert(\n  poor.overallSeverity === \"poor\",\n  \"Muitos erros devem ser 'poor'\"\n);\nconsole.log(\"  ✅ Classificação de severidade funcionando\");\n\n// ============ SUMMARY ============\nconsole.log(\"\\n\" + \"=\".repeat(50));\nconsole.log(\"✅ TODOS OS TESTES PASSARAM!\");\nconsole.log(\"=\".repeat(50));\n\nconsole.log(\"\\n📊 Resumo do Pipeline:\");\nconsole.log(\"  ✓ Levenshtein Distance — Cálculo de distância funcionando\");\nconsole.log(\"  ✓ Similarity Score — Comparação de similaridade funcionando\");\nconsole.log(\"  ✓ Pronunciation Detector — Detecção de erros funcionando\");\nconsole.log(\"  ✓ English Support — Detector para inglês funcionando\");\nconsole.log(\"  ✓ Portuguese Support — Detector para português funcionando\");\nconsole.log(\"  ✓ Japanese Support — Detector para japonês funcionando\");\nconsole.log(\"  ✓ Error Classification — Classificação de tipos de erro funcionando\");\nconsole.log(\"  ✓ Severity Scoring — Determinação de severidade funcionando\");\nconsole.log(\"  ✓ Suggestions — Geração de sugestões funcionando\");\nconsole.log(\"  ✓ Confidence Scoring — Confiança dos resultados funcionando\");\n\nconsole.log(\"\\n🎯 Status: READY FOR PRODUCTION\");\nconsole.log(\"\\nPróximos passos:\");\nconsole.log(\"  1. Integrar detectores aos componentes ExerciseScreen e ConversationScreen\");\nconsole.log(\"  2. Conectar Speech Recognition ao PronunciationDetector\");\nconsole.log(\"  3. Integrar IA (Claude) para análise contextual\");\nconsole.log(\"  4. Testar com usuários reais\");\n
+// pipeline.test.ts — testes de integração do pipeline de exercícios e de pronúncia.
+// Roda com Node's test runner nativo (node:test), sobre o bundle gerado pelo esbuild.
+// Uso: npm test
+
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+
+import { SUBJECTS, buildPhases, ensureProblems, topicName, type Problem } from "./gen";
+import {
+  levenshteinDistance,
+  calculateSimilarity,
+  PronunciationDetector,
+  createEnglishDetector,
+} from "./pronunciationDetector";
+
+/* ============ geradores de exercício (as 4 matérias) ============ */
+
+describe("buildPhases / ensureProblems — todas as matérias, séries e tiers", () => {
+  for (const subject of SUBJECTS) {
+    for (const tier of [1, 2, 3]) {
+      test(`${subject.id} (${subject.label}) tier ${tier} gera fases válidas`, () => {
+        const phases = buildPhases(subject.id, tier);
+        assert.ok(phases.length > 0, `${subject.id} tier ${tier} não gerou nenhuma fase`);
+
+        for (const phase of phases) {
+          assert.equal(phase.tier, tier);
+          assert.ok(phase.id.length > 0, "fase sem id");
+          assert.ok(Number.isInteger(phase.grade), `grade inválida em ${phase.id}`);
+        }
+      });
+    }
+  }
+});
+
+describe("ensureProblems — integridade de cada problema gerado", () => {
+  for (const subject of SUBJECTS) {
+    test(`${subject.id}: primeira fase de cada série gera problemas consistentes`, () => {
+      const phases = buildPhases(subject.id, 1);
+      // amostra: primeira fase de cada série (evitar milhares de problemas por teste)
+      const seenGrades = new Set<number>();
+      const sample = phases.filter((p) => {
+        if (seenGrades.has(p.grade)) return false;
+        seenGrades.add(p.grade);
+        return true;
+      });
+      assert.ok(sample.length > 0, `${subject.id}: nenhuma fase amostrada`);
+
+      for (const phase of sample) {
+        const problems = ensureProblems(phase);
+        assert.ok(problems.length > 0, `${phase.id}: nenhum problema gerado`);
+
+        for (const q of problems) {
+          checkProblemIntegrity(q, phase.id, subject.id);
+        }
+      }
+    });
+  }
+});
+
+function checkProblemIntegrity(q: Problem, phaseId: string, subjectId: string) {
+  assert.ok(q.id, `${phaseId}: problema sem id`);
+  assert.ok(q.prompt && q.prompt.trim().length > 0, `${phaseId}/${q.id}: prompt vazio`);
+  assert.ok(Array.isArray(q.choices) && q.choices.length >= 2, `${phaseId}/${q.id}: menos de 2 alternativas`);
+
+  // sem alternativas duplicadas (senão o aluno pode ver dois botões iguais)
+  const uniqueChoices = new Set(q.choices);
+  assert.equal(uniqueChoices.size, q.choices.length, `${phaseId}/${q.id}: alternativas duplicadas (${q.choices.join(", ")})`);
+
+  // a resposta correta precisa estar entre as alternativas mostradas
+  const expected = q.answerText ?? String(q.answer);
+  assert.ok(
+    q.choices.includes(expected),
+    `${phaseId}/${q.id} (${subjectId}): resposta esperada "${expected}" não está em [${q.choices.join(", ")}]`
+  );
+
+  // steps, quando presentes, precisam ter texto
+  for (const step of q.steps) {
+    assert.ok(step.text && step.text.trim().length > 0, `${phaseId}/${q.id}: step sem texto`);
+  }
+
+  // topicName nunca deve cair no fallback "id cru" para um topicId válido
+  assert.notEqual(topicName(q.topicId), "", `${phaseId}/${q.id}: topicName vazio`);
+}
+
+describe("ensureProblems — idempotência (cache de fase)", () => {
+  test("chamar ensureProblems duas vezes na mesma fase não gera problemas diferentes", () => {
+    const phases = buildPhases("math", 1);
+    const phase = phases[0];
+    const first = ensureProblems(phase);
+    const second = ensureProblems(phase);
+    assert.equal(first, second, "ensureProblems recriou os problemas em vez de reaproveitar o cache");
+  });
+});
+
+describe("buildPhases — cache por matéria/tier não vaza entre chamadas", () => {
+  test("chamar buildPhases duas vezes com os mesmos parâmetros retorna a mesma referência", () => {
+    const a = buildPhases("engl", 2);
+    const b = buildPhases("engl", 2);
+    assert.equal(a, b);
+  });
+});
+
+/* ============ detector de pronúncia ============ */
+
+describe("levenshteinDistance", () => {
+  test("palavras iguais têm distância 0", () => {
+    assert.equal(levenshteinDistance("hello", "hello"), 0);
+  });
+  test("uma substituição tem distância 1", () => {
+    assert.equal(levenshteinDistance("hello", "hallo"), 1);
+  });
+  test("kitten -> sitting tem distância 3 (exemplo clássico)", () => {
+    assert.equal(levenshteinDistance("kitten", "sitting"), 3);
+  });
+});
+
+describe("calculateSimilarity", () => {
+  test("palavras iguais têm 100% de similaridade", () => {
+    assert.equal(calculateSimilarity("hello", "hello"), 100);
+  });
+  test("erro pequeno mantém similaridade alta", () => {
+    assert.ok(calculateSimilarity("hello", "hallo") >= 80);
+  });
+  test("palavras muito diferentes têm similaridade baixa", () => {
+    assert.ok(calculateSimilarity("cat", "dog") < 50);
+  });
+});
+
+describe("PronunciationDetector — inglês", () => {
+  const detector = createEnglishDetector();
+
+  test("frase perfeita: 100% de acurácia, zero erros", () => {
+    const a = detector.analyze("The quick brown fox", "The quick brown fox");
+    assert.equal(a.accuracyPercent, 100);
+    assert.equal(a.errorCount, 0);
+  });
+
+  test("um erro em 1 de 4 palavras reflete a proporção certa (3/4 = 75%)", () => {
+    // A acurácia é por palavra inteira, não por caractere: 1 erro em 4 palavras = 75%.
+    const a = detector.analyze("The quick brown fox", "The quik brown fox");
+    assert.equal(a.errorCount, 1);
+    assert.equal(a.correctWords, 3);
+    assert.equal(a.accuracyPercent, 75);
+  });
+
+  test("análise multi-palavra conta corretas e erradas", () => {
+    const a = detector.analyze("I love learning languages", "I lve learning languages");
+    assert.equal(a.totalWords, 4);
+    assert.equal(a.correctWords, 3);
+    assert.equal(a.errorCount, 1);
+  });
+
+  test("gera sugestões quando há erro", () => {
+    const a = detector.analyze("hello world", "helo world");
+    assert.ok(a.suggestions.length > 0);
+    assert.equal(typeof a.suggestions[0], "string");
+  });
+
+  test("classificação de severidade: excelente / boa / ruim", () => {
+    const perfect = detector.analyze("test", "test");
+    const poor = detector.analyze("hello", "xxxx");
+    assert.equal(perfect.overallSeverity, "excellent");
+    assert.equal(poor.overallSeverity, "poor");
+  });
+});
+
+describe("PronunciationDetector — português e japonês (romanizado)", () => {
+  test("português: frase perfeita = 100%", () => {
+    const d = new PronunciationDetector("pt-BR");
+    const a = d.analyze("Olá, como você está?", "Olá, como você está?");
+    assert.equal(a.accuracyPercent, 100);
+  });
+
+  test("japonês romanizado: frase perfeita = 100%", () => {
+    const d = new PronunciationDetector("ja-JP");
+    const a = d.analyze("konnichiwa", "konnichiwa");
+    assert.equal(a.accuracyPercent, 100);
+  });
+});

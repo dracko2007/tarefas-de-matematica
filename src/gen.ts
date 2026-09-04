@@ -1990,6 +1990,14 @@ function speakBrowser(text: string, lang: string) {
   utterance.volume = 1;
   window.speechSynthesis.speak(utterance);
 }
+
+export type VoiceStatus = "online" | "fallback";
+let voiceStatusListener: ((status: VoiceStatus) => void) | null = null;
+/** app.ts assina isto para avisar o usuário quando a voz cai no fallback do navegador. */
+export function onVoiceStatusChange(cb: (status: VoiceStatus) => void) {
+  voiceStatusListener = cb;
+}
+
 export async function speak(text: string, lang = "en-US"): Promise<void> {
   try {
     if (lastAudio) { lastAudio.pause(); lastAudio = null; }
@@ -2001,9 +2009,11 @@ export async function speak(text: string, lang = "en-US"): Promise<void> {
       lastAudio = audio;
       audio.onended = () => URL.revokeObjectURL(url);
       await audio.play();
+      voiceStatusListener?.("online");
       return;
     }
   } catch { /* backend indisponível */ }
+  voiceStatusListener?.("fallback");
   speakBrowser(text, lang);
 }
 

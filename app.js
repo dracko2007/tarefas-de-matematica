@@ -2103,6 +2103,10 @@
     utterance.volume = 1;
     window.speechSynthesis.speak(utterance);
   }
+  var voiceStatusListener = null;
+  function onVoiceStatusChange(cb) {
+    voiceStatusListener = cb;
+  }
   async function speak(text, lang = "en-US") {
     try {
       if (lastAudio) {
@@ -2117,10 +2121,12 @@
         lastAudio = audio;
         audio.onended = () => URL.revokeObjectURL(url);
         await audio.play();
+        voiceStatusListener?.("online");
         return;
       }
     } catch {
     }
+    voiceStatusListener?.("fallback");
     speakBrowser(text, lang);
   }
   var SUBJECTS = [
@@ -2237,7 +2243,350 @@
     return NAME_BY_TOPIC[id] ?? id;
   }
 
+  // src/speechModule.ts
+  var SpeechRecognizer = class {
+    recognition;
+    isListening = false;
+    results = [];
+    onResult;
+    onError;
+    onEnd;
+    constructor(config) {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        throw new Error("Speech Recognition API n\xE3o est\xE1 dispon\xEDvel neste navegador");
+      }
+      this.recognition = new SpeechRecognition();
+      this.recognition.lang = config.language;
+      this.recognition.continuous = config.continuous ?? false;
+      this.recognition.interimResults = config.interimResults ?? true;
+      this.recognition.maxAlternatives = config.maxAlternatives ?? 1;
+      this.setupEventListeners();
+    }
+    setupEventListeners() {
+      this.recognition.onstart = () => {
+        this.isListening = true;
+        console.log("\u{1F3A4} Grava\xE7\xE3o iniciada...");
+      };
+      this.recognition.onresult = (event) => {
+        this.results = [];
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          const confidence = event.results[i][0].confidence;
+          const isFinal = event.results[i].isFinal;
+          this.results.push({ transcript, confidence, isFinal });
+          if (isFinal) {
+            this.onResult?.({ transcript, confidence, isFinal });
+          }
+        }
+      };
+      this.recognition.onerror = (event) => {
+        const errorMessages = {
+          "no-speech": "Nenhuma fala detectada. Tente novamente.",
+          "audio-capture": "Nenhum microfone dispon\xEDvel.",
+          "not-allowed": "Permiss\xE3o de microfone negada. Autorize o microfone nas configura\xE7\xF5es do navegador para praticar a fala.",
+          "service-not-allowed": "O navegador bloqueou o acesso ao microfone.",
+          "network": "Erro de rede.",
+          "aborted": "Reconhecimento abortado."
+        };
+        const error = errorMessages[event.error] || `Erro: ${event.error}`;
+        this.onError?.(error);
+        console.error("\u274C Erro de reconhecimento:", error);
+      };
+      this.recognition.onend = () => {
+        this.isListening = false;
+        this.onEnd?.();
+        console.log("\u{1F507} Grava\xE7\xE3o finalizada");
+      };
+    }
+    start() {
+      if (!this.isListening) {
+        this.results = [];
+        this.recognition.start();
+      }
+    }
+    stop() {
+      if (this.isListening) {
+        this.recognition.stop();
+      }
+    }
+    abort() {
+      this.recognition.abort();
+      this.isListening = false;
+    }
+    getResults() {
+      return this.results;
+    }
+    getFinalTranscript() {
+      return this.results.filter((r) => r.isFinal).map((r) => r.transcript).join(" ");
+    }
+    setResultCallback(callback) {
+      this.onResult = callback;
+    }
+    setErrorCallback(callback) {
+      this.onError = callback;
+    }
+    setEndCallback(callback) {
+      this.onEnd = callback;
+    }
+  };
+
+  // src/pronunciationDetector.ts
+  var PHONETIC_SIMILARITIES = {
+    "en-US": {
+      "th": ["s", "f"],
+      "v": ["b", "f"],
+      "l": ["r"],
+      "sh": ["ch", "s"],
+      "z": ["s"],
+      "ng": ["n"]
+    },
+    "pt-BR": {
+      "lh": ["li"],
+      "nh": ["ni"],
+      "ch": ["sh"],
+      "j": ["zh", "sh"],
+      "s": ["z", "ss"],
+      "r": ["rr", "hr"]
+    },
+    "ja-JP": {
+      "\u3089": ["\u3060"],
+      "\u3055": ["\u3057\u3083"],
+      "\u305F": ["\u3060"],
+      "\u304B": ["\u304C"],
+      "\u3071": ["\u3070"]
+    }
+  };
+  var levenshteinDistance = (str1, str2) => {
+    const track = Array(str2.length + 1).fill(0).map(() => Array(str1.length + 1).fill(0));
+    for (let i = 0; i <= str1.length; i += 1) {
+      track[0][i] = i;
+    }
+    for (let j = 0; j <= str2.length; j += 1) {
+      track[j][0] = j;
+    }
+    for (let j = 1; j <= str2.length; j += 1) {
+      for (let i = 1; i <= str1.length; i += 1) {
+        const indicator = str1[i - 1] === str2[j - 1] ? 0 : 1;
+        track[j][i] = Math.min(
+          track[j][i - 1] + 1,
+          track[j - 1][i] + 1,
+          track[j - 1][i - 1] + indicator
+        );
+      }
+    }
+    return track[str2.length][str1.length];
+  };
+  var calculateSimilarity = (str1, str2) => {
+    const distance = levenshteinDistance(str1.toLowerCase(), str2.toLowerCase());
+    const maxLength = Math.max(str1.length, str2.length);
+    return Math.round((maxLength - distance) / maxLength * 100);
+  };
+  var isPhonematicallyClose = (word1, word2, language) => {
+    const lang = language;
+    const similarities = PHONETIC_SIMILARITIES[lang] || {};
+    const lowerWord1 = word1.toLowerCase();
+    const lowerWord2 = word2.toLowerCase();
+    for (const [key, value] of Object.entries(similarities)) {
+      if (lowerWord1.includes(key)) {
+        for (const sim of value) {
+          if (lowerWord2.includes(sim)) return true;
+        }
+      }
+    }
+    return false;
+  };
+  var classifyError = (expected, actual) => {
+    const exp = expected.toLowerCase();
+    const act = actual.toLowerCase();
+    if (act.length < exp.length && exp.includes(act)) {
+      return "omission";
+    }
+    if (act.length > exp.length && act.includes(exp)) {
+      return "insertion";
+    }
+    if (act.length === exp.length) {
+      return "substitution";
+    }
+    if (act.length === exp.length && act[0] === exp[1] && act[1] === exp[0]) {
+      return "transposition";
+    }
+    return "substitution";
+  };
+  var determineSeverity = (similarity, errorType, language, expected, actual) => {
+    if (similarity > 85) {
+      return "minor";
+    }
+    if (isPhonematicallyClose(expected, actual, language) || similarity > 70) {
+      return "moderate";
+    }
+    return "critical";
+  };
+  var PronunciationDetector = class {
+    language;
+    constructor(language) {
+      this.language = language;
+    }
+    /**
+     * Analisar pronunciação completa (frase inteira)
+     */
+    analyze(expected, actual) {
+      const expectedWords = expected.split(/\s+/).filter((w) => w.length > 0);
+      const actualWords = actual.split(/\s+/).filter((w) => w.length > 0);
+      const errors = [];
+      const phoneticallyClose = [];
+      let correctWords = 0;
+      const maxWords = Math.max(expectedWords.length, actualWords.length);
+      for (let i = 0; i < maxWords; i++) {
+        const exp = expectedWords[i] || "";
+        const act = actualWords[i] || "";
+        if (!exp && act) {
+          errors.push({
+            word: act,
+            expected: "(nada)",
+            actual: act,
+            errorType: "insertion",
+            severity: "moderate",
+            position: i,
+            confidence: 95
+          });
+        } else if (exp && !act) {
+          errors.push({
+            word: exp,
+            expected: exp,
+            actual: "(omitido)",
+            errorType: "omission",
+            severity: "critical",
+            position: i,
+            confidence: 95
+          });
+        } else if (exp && act) {
+          const similarity = calculateSimilarity(exp, act);
+          if (similarity === 100) {
+            correctWords++;
+          } else if (similarity >= 60) {
+            const errorType = classifyError(exp, act);
+            const severity = determineSeverity(
+              similarity,
+              errorType,
+              this.language,
+              exp,
+              act
+            );
+            errors.push({
+              word: exp,
+              expected: exp,
+              actual: act,
+              errorType,
+              severity,
+              position: i,
+              confidence: similarity
+            });
+            if (isPhonematicallyClose(exp, act, this.language)) {
+              phoneticallyClose.push(`${exp} \u2248 ${act}`);
+            }
+          }
+        }
+      }
+      const accuracyPercent = Math.round(correctWords / maxWords * 100);
+      return {
+        totalWords: maxWords,
+        correctWords,
+        errorCount: errors.length,
+        accuracyPercent: isNaN(accuracyPercent) ? 0 : accuracyPercent,
+        errors,
+        phoneticallyClose,
+        suggestions: this.generateSuggestions(errors, expectedWords, actualWords),
+        overallSeverity: this.getOverallSeverity(errors, accuracyPercent)
+      };
+    }
+    /**
+     * Gerar sugestões de melhoria
+     */
+    generateSuggestions(errors, expectedWords, actualWords) {
+      const suggestions = [];
+      if (errors.length === 0) {
+        suggestions.push("\u2705 Perfeito! Sua pron\xFAncia est\xE1 excelente!");
+        return suggestions;
+      }
+      const byType = {
+        substitution: errors.filter((e) => e.errorType === "substitution"),
+        omission: errors.filter((e) => e.errorType === "omission"),
+        insertion: errors.filter((e) => e.errorType === "insertion"),
+        transposition: errors.filter((e) => e.errorType === "transposition")
+      };
+      if (byType.substitution.length > 0) {
+        suggestions.push(
+          `\u26A0\uFE0F Voc\xEA substituiu ${byType.substitution.length} som(ns). Tente ouvir com mais aten\xE7\xE3o.`
+        );
+      }
+      if (byType.omission.length > 0) {
+        suggestions.push(
+          `\u26A0\uFE0F Voc\xEA pulou ${byType.omission.length} palavra(s). Leia mais lentamente.`
+        );
+      }
+      if (byType.insertion.length > 0) {
+        suggestions.push(
+          `\u26A0\uFE0F Voc\xEA adicionou ${byType.insertion.length} som(ns) extra(s). Concentre-se.`
+        );
+      }
+      const totalWords = expectedWords.length;
+      const accuracy = Math.round((1 - errors.length / totalWords) * 100);
+      if (accuracy >= 80) {
+        suggestions.push(
+          "\u{1F389} Muito bom! Voc\xEA est\xE1 no caminho certo. Continue praticando!"
+        );
+      } else if (accuracy >= 60) {
+        suggestions.push(
+          "\u{1F4AA} Bom esfor\xE7o! Pratique os sons mais desafiadores isoladamente."
+        );
+      } else {
+        suggestions.push(
+          "\u{1F4D6} Tente ler o texto na velocidade natural primeira, depois repita mais devagar."
+        );
+      }
+      return suggestions;
+    }
+    /**
+     * Determinar severidade geral
+     */
+    getOverallSeverity(errors, accuracyPercent) {
+      if (accuracyPercent === 100) return "excellent";
+      if (accuracyPercent >= 80) return "good";
+      if (accuracyPercent >= 60) return "needs-work";
+      return "poor";
+    }
+    /**
+     * Obter detalhes de um erro específico
+     */
+    getErrorExplanation(error) {
+      const explanations = {
+        substitution: `Voc\xEA disse "${error.actual}" em vez de "${error.expected}". O som \xE9 diferente.`,
+        omission: `Voc\xEA omitiu a palavra "${error.expected}".`,
+        insertion: `Voc\xEA adicionou "${error.actual}" que n\xE3o deveria estar l\xE1.`,
+        transposition: `Voc\xEA trocou a ordem dos sons em "${error.expected}".`
+      };
+      return explanations[error.errorType] || "Erro de pron\xFAncia detectado.";
+    }
+  };
+
   // src/app.ts
+  var voiceFallbackToastShown = false;
+  function showVoiceFallbackToast() {
+    if (voiceFallbackToastShown) return;
+    voiceFallbackToastShown = true;
+    const el = document.createElement("div");
+    el.className = "voice-fallback-toast";
+    el.textContent = "\u{1F508} Voz online indispon\xEDvel \u2014 usando a voz do sistema. Rode o servidor (iniciar_servidor) para a voz completa.";
+    document.body.appendChild(el);
+    setTimeout(() => {
+      el.classList.add("voice-fallback-toast-out");
+      setTimeout(() => el.remove(), 400);
+    }, 6e3);
+  }
+  onVoiceStatusChange((status) => {
+    if (status === "fallback") showVoiceFallbackToast();
+  });
   var YT_SEED = [
     { id: "MEmU-VGM62M", label: "\u{1F430} Turma da M\xF4nica \u2014 maratona" },
     { id: "8b8MX2TpCaQ", label: "\u{1F3A9} Bita e os Animais" },
@@ -3534,6 +3883,63 @@
       resumeBtn.textContent = `Descansando... (${fmtTime})`;
     }
   }
+  var micRecognizer = null;
+  function setupMicPractice(q) {
+    const micBtn = $("btn-mic");
+    const feedbackEl = $("mic-feedback");
+    feedbackEl.hidden = true;
+    feedbackEl.className = "mic-feedback";
+    micBtn.classList.remove("mic-listening");
+    micRecognizer?.abort();
+    micRecognizer = null;
+    const micLang = getSubjectLang(CURRENT_SUBJ);
+    const supportsMic = (CURRENT_SUBJ === "engl" || CURRENT_SUBJ === "koku") && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+    if (!supportsMic) {
+      micBtn.hidden = true;
+      return;
+    }
+    const expected = q.speakAnswer ?? q.answerText ?? String(q.answer);
+    micBtn.hidden = false;
+    micBtn.onclick = () => {
+      if (micRecognizer) {
+        micRecognizer.stop();
+        return;
+      }
+      feedbackEl.hidden = true;
+      micBtn.classList.add("mic-listening");
+      try {
+        micRecognizer = new SpeechRecognizer({ language: micLang, interimResults: false });
+        micRecognizer.setResultCallback((result) => {
+          micBtn.classList.remove("mic-listening");
+          micRecognizer = null;
+          const detector = new PronunciationDetector(micLang);
+          const analysis = detector.analyze(expected, result.transcript);
+          feedbackEl.hidden = false;
+          feedbackEl.className = "mic-feedback " + (analysis.accuracyPercent >= 85 ? "mic-ok" : analysis.accuracyPercent >= 60 ? "mic-warn" : "mic-bad");
+          const heard = result.transcript ? `Voc\xEA disse: "${result.transcript}"` : "N\xE3o entendi o que voc\xEA disse.";
+          feedbackEl.innerHTML = `<span class="mic-accuracy">${analysis.accuracyPercent}%</span> \xB7 ${heard}${analysis.suggestions[0] ? ` \u2014 ${analysis.suggestions[0]}` : ""}`;
+        });
+        micRecognizer.setErrorCallback((err) => {
+          micBtn.classList.remove("mic-listening");
+          micRecognizer = null;
+          feedbackEl.hidden = false;
+          feedbackEl.className = "mic-feedback mic-bad";
+          feedbackEl.textContent = err;
+        });
+        micRecognizer.setEndCallback(() => {
+          micBtn.classList.remove("mic-listening");
+          micRecognizer = null;
+        });
+        micRecognizer.start();
+      } catch (e) {
+        micBtn.classList.remove("mic-listening");
+        micRecognizer = null;
+        feedbackEl.hidden = false;
+        feedbackEl.className = "mic-feedback mic-bad";
+        feedbackEl.textContent = String(e.message ?? e);
+      }
+    };
+  }
   function renderQuestion() {
     if (!L) return;
     if (!L.queue.length) {
@@ -3565,14 +3971,15 @@
     const listenBtn = $("btn-listen-again");
     listenBtn.hidden = false;
     listenBtn.onclick = () => speak(cleanPrompt, lang);
-    if (q.speakPrompt) speak(q.speakPrompt, lang);
+    speak(cleanPrompt, lang);
+    setupMicPractice(q);
     for (const c of q.choices) {
       const b = document.createElement("button");
       b.className = "choice";
       b.textContent = c;
       b.onclick = () => {
         if (q.speakAnswer) speak(q.speakAnswer, "ja-JP");
-        else if (q.speakAnswerLang) speak(c, q.speakAnswerLang);
+        else speak(c, q.speakAnswerLang ?? getSubjectLang(CURRENT_SUBJ));
         answer(c, b);
       };
       box.appendChild(b);
