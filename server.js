@@ -62,6 +62,31 @@ console.log(`📂 Data directory: ${DB_DIR}`);
 // HELPERS
 // ============================================================================
 
+// Sistema de Mutex para evitar race conditions em múltiplas escritas simultâneas
+const fileLocks = new Map(); // filePath → fila de callbacks
+const fileLocksActive = new Set(); // filePath → lock ativo
+
+function acquireLock(file) {
+  if (fileLocksActive.has(file)) return false;
+  fileLocksActive.add(file);
+  return true;
+}
+
+function releaseLock(file) {
+  fileLocksActive.delete(file);
+}
+
+async function withFileLock(file, callback) {
+  while (!acquireLock(file)) {
+    await new Promise(resolve => setTimeout(resolve, 10)); // retry com backoff
+  }
+  try {
+    return await callback();
+  } finally {
+    releaseLock(file);
+  }
+}
+
 /** Grava sem risco de truncar o arquivo bom: escreve .tmp, guarda .bak, renomeia. */
 function atomicWriteJson(file, data, pretty) {
   const tmp = `${file}.tmp`;
@@ -158,8 +183,41 @@ function profileCount() {
 }
 
 function saveStudents(data) {
-  atomicWriteJson(STUDENTS_FILE, data, true);
-  console.log('✅ Perfis salvos:', data.profiles.length);
+  const file_key = STUDENTS_FILE;
+
+  // Inicializa fila se não existir
+  if (!fileLocks.has(file_key)) {
+    fileLocks.set(file_key, { queue: [], writing: false });
+  }
+
+  const lock = fileLocks.get(file_key);
+  lock.queue.push({ data });
+
+  // Processa fila se não estiver escrevendo
+  if (!lock.writing) {
+    processStudentsQueue(file_key);
+  }
+}
+
+function processStudentsQueue(file_key) {
+  const lock = fileLocks.get(file_key);
+  if (!lock || lock.queue.length === 0) {
+    lock.writing = false;
+    return;
+  }
+
+  lock.writing = true;
+  const { data } = lock.queue.shift();
+
+  try {
+    atomicWriteJson(file_key, data, true);
+    console.log('✅ Perfis salvos:', data.profiles.length);
+  } catch (e) {
+    console.error(`❌ Erro ao salvar perfis:`, e.message);
+  }
+
+  // Processa próximo na fila
+  setImmediate(() => processStudentsQueue(file_key));
 }
 
 function defaultProgress() {
@@ -195,8 +253,43 @@ function readProgress(studentId) {
 }
 
 function saveProgress(studentId, data) {
-  atomicWriteJson(path.join(PROGRESS_DIR, `${studentId}.json`), data, false);
-  console.log(`✅ Progresso de ${studentId} salvo (xp=${data.xp ?? '?'})`);
+  const file = path.join(PROGRESS_DIR, `${studentId}.json`);
+  const file_key = file;
+
+  // Inicializa fila se não existir
+  if (!fileLocks.has(file_key)) {
+    fileLocks.set(file_key, { queue: [], writing: false });
+  }
+
+  const lock = fileLocks.get(file_key);
+  lock.queue.push({ data });
+
+  // Processa fila se não estiver escrevendo
+  if (!lock.writing) {
+    processProgressQueue(file_key);
+  }
+}
+
+function processProgressQueue(file_key) {
+  const lock = fileLocks.get(file_key);
+  if (!lock || lock.queue.length === 0) {
+    lock.writing = false;
+    return;
+  }
+
+  lock.writing = true;
+  const { data } = lock.queue.shift();
+
+  try {
+    atomicWriteJson(file_key, data, false);
+    const studentId = path.basename(file_key, '.json');
+    console.log(`✅ Progresso de ${studentId} salvo (xp=${data.xp ?? '?'})`);
+  } catch (e) {
+    console.error(`❌ Erro ao salvar progresso:`, e.message);
+  }
+
+  // Processa próximo na fila
+  setImmediate(() => processProgressQueue(file_key));
 }
 
 /** Um documento de progresso plausível precisa parecer progresso, não `{}`. */
