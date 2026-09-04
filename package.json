@@ -2,7 +2,8 @@
   "name": "tarefas-de-matematica",
   "private": true,
   "scripts": {
-    "build": "esbuild src/app.ts --bundle --format=iife --outfile=app.js",
+    "build": "esbuild src/app.ts --bundle --format=iife --outfile=app.js --minify --tree-shaking=true",
+    "build:fast": "esbuild src/app.ts --bundle --format=iife --outfile=app.js",
     "watch": "esbuild src/app.ts --bundle --format=iife --outfile=app.js --watch",
     "server": "node server.js",
     "start": "node server.js",
