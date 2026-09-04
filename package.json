@@ -10,8 +10,13 @@
     "build:test": "esbuild src/pipeline.test.ts --bundle --format=esm --platform=node --outfile=dist/pipeline.test.mjs",
     "test": "npm run build:test && node --test dist/pipeline.test.mjs"
   },
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "devDependencies": {
     "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "sqlite3": "^6.0.1"
   }
 }

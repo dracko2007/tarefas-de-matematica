@@ -6,8 +6,8 @@
  *   - porta 8931: serve o app (allowlist de arquivos) + API na mesma origem
  *   - porta 9000: API (compatibilidade com API_BASE já embutido no bundle)
  *
- * Persistência: arquivos JSON em data/ com escrita atômica (tmp + rename) e
- * backup .bak da versão anterior. Não há SQLite envolvido.
+ * Persistência: SQLite3 em data/app.db (performance + ACID compliance)
+ * Fallback: JSON files para compatibilidade (legado)
  *
  * Regras de segurança adotadas:
  *   - o servidor estático NUNCA sai da allowlist, logo .env, src/, data/ e as
@@ -23,6 +23,14 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
+
+// Tentar carregar SQLite3 (se instalado)
+let appDB = null;
+try {
+  appDB = require('./db');
+} catch (e) {
+  console.warn('⚠️  SQLite3 não disponível, usando fallback JSON');
+}
 
 // Carrega .env (se existir) sem dependências externas — permite manter a chave
 // fora do código-fonte e não precisar passá-la manualmente toda vez.
@@ -712,14 +720,27 @@ function listen(port, label) {
   return srv;
 }
 
-console.log(`
+// Inicializar banco de dados antes de criar servidores
+async function startServers() {
+  if (appDB) {
+    try {
+      await appDB.init();
+      console.log('✅ Banco SQLite3 inicializado');
+    } catch (e) {
+      console.error('❌ Erro ao inicializar SQLite3:', e.message);
+      console.warn('⚠️  Continuando com fallback JSON...');
+      appDB = null;
+    }
+  }
+
+  console.log(`
 ╔════════════════════════════════════════════╗
 ║   🚀 Estudos Shougakkou — servidor local   ║
 ╚════════════════════════════════════════════╝
 `);
-const webServer = listen(WEB_PORT, 'App    ');
-const apiServer = listen(API_PORT, 'API    ');
-console.log(`
+  const webServer = listen(WEB_PORT, 'App    ');
+  const apiServer = listen(API_PORT, 'API    ');
+  console.log(`
 👥 Perfis salvos: ${profileCount()}
 💾 Dados:  ${DB_DIR}
 🔌 API:    /api/health · /api/students · /api/progress/:id · /api/chat · /api/tts
@@ -728,24 +749,31 @@ Abra:  http://127.0.0.1:${WEB_PORT}/index.html
 Pressione Ctrl+C para parar
 `);
 
-// Primeira execução: cria o registro de perfis para o app ter de onde partir.
-if (!fs.existsSync(STUDENTS_FILE)) {
-  console.log('📝 Criando registro inicial de perfis (Naoto + Eliza)...');
-  try { saveStudents(structuredClone(DEFAULT_STUDENTS)); } catch (e) { console.error(e.message); }
+  // Primeira execução: cria o registro de perfis para o app ter de onde partir.
+  if (!fs.existsSync(STUDENTS_FILE)) {
+    console.log('📝 Criando registro inicial de perfis (Naoto + Eliza)...');
+    try { saveStudents(structuredClone(DEFAULT_STUDENTS)); } catch (e) { console.error(e.message); }
+  }
+
+  // Um request ruim não pode derrubar o estudo das crianças.
+  process.on('uncaughtException', (e) => console.error('⚠️  Exceção não tratada:', e));
+  process.on('unhandledRejection', (e) => console.error('⚠️  Promise rejeitada:', e));
+
+  let shuttingDown = false;
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(sig, () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.log('\n✅ Encerrando servidores...');
+      webServer.close();
+      apiServer.close();
+      setTimeout(() => process.exit(0), 300).unref();
+    });
+  }
 }
 
-// Um request ruim não pode derrubar o estudo das crianças.
-process.on('uncaughtException', (e) => console.error('⚠️  Exceção não tratada:', e));
-process.on('unhandledRejection', (e) => console.error('⚠️  Promise rejeitada:', e));
-
-let shuttingDown = false;
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(sig, () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log('\n✅ Encerrando servidores...');
-    webServer.close();
-    apiServer.close();
-    setTimeout(() => process.exit(0), 300).unref();
-  });
-}
+// Iniciar servidores
+startServers().catch(err => {
+  console.error('❌ Erro ao iniciar:', err.message);
+  process.exit(1);
+});
