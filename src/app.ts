@@ -5,6 +5,7 @@ import {
 } from "./gen";
 import { SpeechRecognizer } from "./speechModule";
 import { PronunciationDetector } from "./pronunciationDetector";
+import { initTutorUI, showTutorForProblem } from "./tutorUI";
 
 /* ---------------- aviso de voz em fallback ---------------- */
 let voiceFallbackToastShown = false;
@@ -1520,6 +1521,22 @@ function answer(choice: string, btn: HTMLButtonElement) {
   L.attempts++;
   L.times.push(dt); // conta o tempo de erros também, não só acertos (tempo total real)
   recordAnswer(q.topicId, ok, dt, q.id, choice);
+
+  // Mostra tutor IA para explicação personalizada
+  if (ACTIVE) {
+    try {
+      showTutorForProblem(
+        ACTIVE.name,
+        L.phase?.subjectId ?? "math",
+        L.phase?.grade ?? 1,
+        q.problem || q.question || String(q.a) + (q.op ?? "+") + String(q.b ?? ""),
+        choice,
+        ok
+      );
+    } catch (e) {
+      console.warn("Tutor unavailable:", e);
+    }
+  }
 
   if (ok) {
     beep(880, 0.12, "sine", 0.18);
@@ -3301,6 +3318,7 @@ if ("serviceWorker" in navigator) {
 }
 
 /* ---------------- boot ---------------- */
+initTutorUI(); // Inicializa painel do tutor IA
 $("btn-focus-cam-toggle").onclick = () => toggleFocusCam();
 updateFocusCamBtn();
 fillProfileSelect();
