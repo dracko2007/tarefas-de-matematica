@@ -2002,6 +2002,54 @@ export function onVoiceStatusChange(cb: (status: VoiceStatus) => void) {
 const audioCache = new Map<string, Blob>();
 let voiceMode: VoiceStatus = "online";
 
+/* ============ Analytics — rastreamento de performance ============ */
+export interface ExerciseAnalytics {
+  problemId: string;
+  topicId: string;
+  subjectId: SubjectId;
+  tier: number;
+  errorCount: number;
+  totalAttempts: number;
+  avgTimeMs: number;
+  successRate: number; // 0-100
+  difficulty: "easy" | "medium" | "hard";
+  timestamp: number;
+}
+
+const analyticsData = new Map<string, { errors: number; attempts: number; times: number[] }>();
+
+export function recordExerciseAttempt(problemId: string, correct: boolean, timeMs: number) {
+  if (!analyticsData.has(problemId)) {
+    analyticsData.set(problemId, { errors: 0, attempts: 0, times: [] });
+  }
+  const data = analyticsData.get(problemId)!;
+  data.attempts++;
+  if (!correct) data.errors++;
+  data.times.push(timeMs);
+}
+
+export function getAnalytics(problemId: string): Partial<ExerciseAnalytics> | null {
+  const data = analyticsData.get(problemId);
+  if (!data || data.attempts === 0) return null;
+  const avgTime = data.times.reduce((a, b) => a + b, 0) / data.times.length;
+  const successRate = ((data.attempts - data.errors) / data.attempts) * 100;
+  return {
+    errorCount: data.errors,
+    totalAttempts: data.attempts,
+    avgTimeMs: Math.round(avgTime),
+    successRate: Math.round(successRate),
+    difficulty: successRate > 80 ? "easy" : successRate > 50 ? "medium" : "hard",
+    timestamp: Date.now()
+  };
+}
+
+export function getTopProblems(limit = 10): Array<{ problemId: string; errorRate: number }> {
+  return Array.from(analyticsData.entries())
+    .map(([id, data]) => ({ problemId: id, errorRate: data.errors / data.attempts }))
+    .sort((a, b) => b.errorRate - a.errorRate)
+    .slice(0, limit);
+}
+
 export async function speak(text: string, lang = "en-US"): Promise<void> {
   try {
     if (lastAudio) { lastAudio.pause(); lastAudio = null; }
