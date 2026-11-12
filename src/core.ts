@@ -313,7 +313,7 @@ export function generateTopicProblems(topic: TopicDef, seedKey: string, grade: n
       answerText = fmt(ans);
     }
     problems.push({
-      id: `${topic.id}:${problems.length}`,
+      id: `${seedKey}:${problems.length}`, // id único por fase (e por nível): `${phase.id}:${n}`
       grade,
       topicId: topic.id,
       op: topic.op,

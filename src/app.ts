@@ -1,6 +1,6 @@
 // app.ts — motor do jogo: fases, vidas, timer, avaliação, anzan, matérias, campeonato e tutor
 import {
-  buildPhases, topicName, topicLesson, migratePhaseKey, SUBJECTS, ensureProblems, speak,
+  buildPhases, topicName, topicLesson, migratePhaseKey, SUBJECTS, ensureProblems, speak, isTrail, gradePhasesFor,
   type SubjectId,
 } from "./gen";
 import { type Lesson, type Phase, type Problem, deferred, stripTags } from "./core";
@@ -486,6 +486,7 @@ function weakTopicIds(limit = 3): string[] {
    de Treino Inteligente, em vez de ser descartado ao fechar a lição */
 const MISSED_CAP = 60;
 function pushMistake(q: Problem) {
+  if (q.id.startsWith("professor-")) return; // questão avulsa: não dá para reencontrá-la depois
   P.missed = (P.missed ?? []).filter(m => m.qid !== q.id);
   P.missed.unshift({ qid: q.id, tid: q.topicId, due: todayKey() });
   if (P.missed.length > MISSED_CAP) P.missed.length = MISSED_CAP;
@@ -493,14 +494,15 @@ function pushMistake(q: Problem) {
 function clearMistake(qid: string) {
   if (P.missed?.length) P.missed = P.missed.filter(m => m.qid !== qid);
 }
+/** O id é `${idDaFase}:${n}`: só a fase dessa questão é gerada (antes varria o banco inteiro). */
 function findProblemById(qid: string): Problem | null {
-  const subjects: SubjectId[] = SUBJECTS.map(s => s.id);
-  for (const s of subjects) {
+  const i = qid.lastIndexOf(":");
+  if (i < 0) return null;
+  const phaseId = qid.slice(0, i);
+  for (const subj of SUBJECTS) {
     for (const t of [1, 2, 3]) {
-      for (const ph of buildPhases(s, t)) {
-        const found = ensureProblems(ph).find(p => p.id === qid);
-        if (found) return found;
-      }
+      const ph = buildPhases(subj.id, t).find(p => p.id === phaseId);
+      if (ph) return ensureProblems(ph).find(p => p.id === qid) ?? null;
     }
   }
   return null;
@@ -510,9 +512,12 @@ function buildSmartQueue(pool: Problem[]): Problem[] {
   const QUEUE_TARGET = 10;
   const today = todayKey();
   const missedDue = (P.missed ?? []).filter(m => m.due <= today).slice(0, 4);
-  const out: Problem[] = missedDue
-    .map(m => findProblemById(m.qid))
-    .filter((p): p is Problem => !!p);
+  const out: Problem[] = [];
+  for (const m of missedDue) {
+    const found = findProblemById(m.qid);
+    if (found) out.push(found);
+    else clearMistake(m.qid); // id que não existe mais (ex.: questão avulsa do Professor Virtual)
+  }
 
   const weak = shuffle(weakTopicIds());
   const due = shuffle(
@@ -711,10 +716,10 @@ function hud() {
   prize.hidden = !!ACTIVE.admin;
   prize.textContent = `Meta ${P.day.xpToday}/${dailyGoal()} XP • Celular: ${phoneMinutes()} min`;
 }
-function heartsHud(n: number) {
+function heartsHud(n: number, total = 5) {
   const el = $("hud-hearts");
   el.hidden = n < 0;
-  el.textContent = "♥".repeat(Math.max(0, n)) + "♡".repeat(Math.max(0, 5 - n));
+  el.textContent = "♥".repeat(Math.max(0, n)) + "♡".repeat(Math.max(0, total - n));
 }
 let timerHandle: number | null = null;
 function startTimerHud() {
@@ -1033,7 +1038,8 @@ function renderHome() {
   grid.innerHTML = "";
   for (const g of [1, 2, 3, 4, 5, 6]) {
     const curTier = getGradeTier(CURRENT_SUBJ, g);
-    const tierPhases = buildPhases(CURRENT_SUBJ, curTier).filter(p => p.grade === g);
+    const trail = isTrail(CURRENT_SUBJ);
+    const tierPhases = gradePhasesFor(CURRENT_SUBJ, g, curTier);
     const total = tierPhases.length;
     const done = tierPhases.filter(p => (P.stars[p.id] ?? 0) > 0).length;
     const tierLabel = curTier === 3 ? "👑 Nível 3" : curTier === 2 ? "🔥 Nível 2" : "⭐ Nível 1";
@@ -1048,7 +1054,7 @@ function renderHome() {
           <h3>${CURRENT_SUBJ === "pavn" ? `Módulo ${g}` : `${g}º ano`}</h3>
           <div class="jp">${CURRENT_SUBJ === "pavn" ? ({ 1: "Termos da Oração", 2: "SE e Vozes Verbais", 3: "Orações Subordinadas", 4: "Concordância e Conjunções", 5: "Regência, Crase e Pontuação", 6: "Ortografia, Figuras e Texto" } as Record<number, string>)[g] ?? "" : `${g}ねんせい`}</div>
         </div>
-        <span class="tier-pill tier-${curTier}">${tierLabel}</span>
+        ${trail ? "" : `<span class="tier-pill tier-${curTier}">${tierLabel}</span>`}
       </div>
       <div class="gc-progress-row">
         <div class="gc-bar-track"><div class="gc-bar-fill" style="width:${pct}%"></div></div>
@@ -1077,13 +1083,15 @@ function renderMap(grade: number, chosenTier?: number) {
   CURRENT_MAP_TIER = chosenTier ? Math.min(maxTier, chosenTier) : maxTier;
   const tierName = CURRENT_MAP_TIER === 3 ? "Nível 3: Mestre 👑" : CURRENT_MAP_TIER === 2 ? "Nível 2: Desafio 🔥" : "Nível 1: Fundamentos ⭐";
   const pavnSub = ({ 1: "Termos da Oração", 2: "SE e Vozes Verbais", 3: "Orações Subordinadas", 4: "Concordância e Conjunções", 5: "Regência, Crase e Pontuação", 6: "Ortografia, Figuras e Texto" } as Record<number, string>)[grade];
-  $("map-title").innerHTML = CURRENT_SUBJ === "pavn" ? `Módulo ${grade} (${pavnSub}) — ${tierName}` : `${grade}º ano（${grade}ねん）— ${tierName}`;
+  const trail = isTrail(CURRENT_SUBJ);
+  const tierText = trail ? "" : ` — ${tierName}`;
+  $("map-title").innerHTML = CURRENT_SUBJ === "pavn" ? `Módulo ${grade} (${pavnSub})${tierText}` : `${grade}º ano（${grade}ねん）${tierText}`;
   
   // Renderiza o seletor de nível
   const tierBox = $("map-tier-selector");
   if (tierBox) {
     tierBox.innerHTML = "";
-    for (const t of [1, 2, 3]) {
+    for (const t of trail ? [] : [1, 2, 3]) {
       const isUnlocked = t <= maxTier;
       const btn = document.createElement("button");
       btn.className = "tier-btn" + (t === CURRENT_MAP_TIER ? " on" : "") + (isUnlocked ? "" : " locked");
@@ -1094,13 +1102,20 @@ function renderMap(grade: number, chosenTier?: number) {
     }
   }
 
-  const gradePhases = buildPhases(CURRENT_SUBJ, CURRENT_MAP_TIER).filter(p => p.grade === grade);
+  const gradePhases = gradePhasesFor(CURRENT_SUBJ, grade, CURRENT_MAP_TIER);
   const list = $("phase-list");
   list.innerHTML = "";
   let lastTopic: string | null = null;
+  let lastPart = 0;
   let phaseIdx = 0;
   for (const ph of gradePhases) {
-    ensureProblems(ph); // materializa o banco: mostra o total real de questões, não o alvo
+    if (trail && ph.tier !== lastPart) {
+      lastPart = ph.tier;
+      const part = document.createElement("div");
+      part.className = "stage-head";
+      part.innerHTML = `<span>📚 Parte ${ph.tier}</span>`;
+      list.appendChild(part);
+    }
     const open = unlocked(ph, gradePhases);
     if (ph.topicId !== lastTopic) {
       lastTopic = ph.topicId;
@@ -1128,7 +1143,7 @@ function renderMap(grade: number, chosenTier?: number) {
       <span class="phase-num">${ph.index}</span>
       <span class="phase-info">
         <span class="name">✏️ Exercícios</span><br>
-        <span class="sub">${ph.qpp} questões${P.bestTime[ph.id] ? ` • recorde ${fmtT(P.bestTime[ph.id])}` : ""}${ph.tier > 1 ? ` • ${ph.tier === 3 ? "2x XP" : "+50% XP"}` : ""}</span>
+        <span class="sub">${ph.qpp} questões${P.bestTime[ph.id] ? ` • recorde ${fmtT(P.bestTime[ph.id])}` : ""}${!trail && ph.tier > 1 ? ` • ${ph.tier === 3 ? "2x XP" : "+50% XP"}` : ""}</span>
       </span>
       <span class="phase-stars">${"★".repeat(stars)}<span style="color:#dee2e6">${"★".repeat(3 - stars)}</span></span>`;
     row.onclick = () => startPhase(ph);
@@ -1143,6 +1158,7 @@ interface LessonState {
   queue: Problem[];
   qi: number;
   hearts: number;
+  heartsMax?: number;
   mistakes: number;
   attempts: number;
   firstTryCorrect: number;
@@ -1252,7 +1268,7 @@ function openPreStartModal(cfg: PreStartConfig) {
   const livesEl = $("prestart-lives");
   (livesEl.parentElement as HTMLElement).hidden = cfg.lives === 0;
   livesEl.textContent = `${cfg.lives ?? 5} vidas`;
-  $("prestart-tier").textContent = cfg.tier === 3 ? "👑 Nível 3 (Mestre)" : cfg.tier === 2 ? "🔥 Nível 2 (Desafio)" : "⭐ Nível 1 (Fundamentos)";
+  $("prestart-tier").textContent = isTrail(CURRENT_SUBJ) ? `📚 Parte ${cfg.tier}` : cfg.tier === 3 ? "👑 Nível 3 (Mestre)" : cfg.tier === 2 ? "🔥 Nível 2 (Desafio)" : "⭐ Nível 1 (Fundamentos)";
 
   const timeInput = $("prestart-time-input") as HTMLInputElement;
   if (timeInput) {
@@ -1433,21 +1449,25 @@ function startPhase(phase: Phase) {
     review();
     return;
   }
+  // Cada tentativa sorteia a sessão de um banco de 2× o tamanho, em outra ordem.
+  const queue = shuffle(ensureProblems(phase)).slice(0, phase.qpp);
+  const lives = Math.max(3, Math.round(queue.length * 0.15)); // ~15% de erro tolerado
   openPreStartModal({
     title: topicName(phase.topicId),
     subtitle: `${subjName} • ${phase.grade}º ano (Fase ${phase.index})`,
-    qCount: phase.qpp || phase.problems.length || 50,
+    qCount: queue.length,
+    lives,
     tier: phase.tier,
     onReview: topicLesson(phase.topicId) ? review : undefined,
     onCancel: backToMap,
     onConfirm: () => {
       beginLesson({
         phase, practiceTopicId: null,
-        queue: [...ensureProblems(phase)],
-        qi: 0, hearts: 5, mistakes: 0, attempts: 0, firstTryCorrect: 0,
+        queue: [...queue],
+        qi: 0, hearts: lives, heartsMax: lives, mistakes: 0, attempts: 0, firstTryCorrect: 0,
         qStart: performance.now(), times: [], pendingRequeue: null,
       });
-      heartsHud(L!.hearts);
+      heartsHud(L!.hearts, L!.heartsMax);
       startTimerHud();
     }
   });
@@ -1838,7 +1858,7 @@ function renderQuestion() {
     : q.source === "banco"
     ? `<span class="q-src-pill src-banco">📘 Banco local</span>`
     : "";
-  $("q-topic").innerHTML = `<span>${topicName(q.topicId)}</span> ${tierPill}${srcPill}`;
+  $("q-topic").innerHTML = `<span>${topicName(q.topicId)}</span> ${isTrail(CURRENT_SUBJ) ? "" : tierPill}${srcPill}`;
   $("q-prompt").innerHTML = q.prompt;
   $("q-visual").innerHTML = q.visual ?? "";
   $("q-feedback").hidden = true;
@@ -1858,7 +1878,7 @@ function renderQuestion() {
 
   setupMicPractice(q);
 
-  for (const c of q.choices) {
+  for (const c of shuffle(q.choices)) {
     const b = document.createElement("button");
     b.className = "choice";
     b.textContent = c;
@@ -1930,7 +1950,7 @@ function answer(choice: string, btn: HTMLButtonElement) {
     fb.hidden = false;
     if (L.hearts > 0) {
       L.hearts--;
-      heartsHud(L.hearts);
+      heartsHud(L.hearts, L.heartsMax);
     }
     save();
     // Avaliação do Professor Virtual tem tamanho fixo: o erro é registrado (e vai
@@ -1994,7 +2014,7 @@ function finishLesson(failed: boolean) {
   const acc = uniq ? Math.round((L.firstTryCorrect / uniq) * 100) : 0;
 
   let stars = 0;
-  if (!failed) stars = L.mistakes === 0 ? 3 : L.mistakes <= 2 ? 2 : 1;
+  if (!failed) stars = acc >= 95 ? 3 : acc >= 85 ? 2 : 1; // 3★ ≥ 95% de acerto de 1ª, 2★ ≥ 85%, 1★ terminou
 
   // tempo de estudo e erros de hoje (campeonato + meta)
   P.day.errorsToday += L.mistakes;
@@ -2002,7 +2022,7 @@ function finishLesson(failed: boolean) {
   LAST_STUDY_END = Date.now();
 
   const previousStars = L.phase ? (P.stars[L.phase.id] ?? 0) : 0;
-  const tierMult = L.phase?.tier === 3 ? 2 : L.phase?.tier === 2 ? 1.5 : 1;
+  const tierMult = isTrail(CURRENT_SUBJ) ? 1 : L.phase?.tier === 3 ? 2 : L.phase?.tier === 2 ? 1.5 : 1;
   const baseGain = L.firstTryCorrect * 10 + (failed ? 0 : 20 * stars);
   let wantedXp = 0, grantedXp = 0;
 
@@ -2023,11 +2043,11 @@ function finishLesson(failed: boolean) {
   const practiceTopic = L.practiceTopicId;
   // --- MOTOR ADAPTATIVO: Checa promoção de série/nível de dificuldade ---
   let promoHtml = "";
-  if (!failed && L.phase && stars >= 3) {
+  if (!failed && L.phase && stars >= 2 && !isTrail(CURRENT_SUBJ)) {
     const g = L.phase.grade;
     const currentTier = L.phase.tier;
-    const gradePhases = buildPhases(CURRENT_SUBJ, currentTier).filter(p => p.grade === g);
-    const allMastered = gradePhases.every(p => (P.stars[p.id] ?? 0) >= 3);
+    const gradePhases = gradePhasesFor(CURRENT_SUBJ, g, currentTier);
+    const allMastered = gradePhases.every(p => (P.stars[p.id] ?? 0) >= 2);
     
     if (allMastered && currentTier < 3 && getGradeTier(CURRENT_SUBJ, g) === currentTier) {
       const nextTier = currentTier + 1;
@@ -2169,7 +2189,7 @@ function finishLesson(failed: boolean) {
   $("btn-next-phase").onclick = () => {
     if (!donePhase) return;
     navigateNext(() => {
-      const currentGradePhases = buildPhases(CURRENT_SUBJ, donePhase.tier).filter(p => p.grade === donePhase.grade);
+      const currentGradePhases = gradePhasesFor(CURRENT_SUBJ, donePhase.grade, donePhase.tier);
       const nxt = currentGradePhases.find(p => p.index === donePhase.index + 1);
       if (nxt) startPhase(nxt); else { renderMap(donePhase.grade, donePhase.tier); show("screen-map"); }
     });
@@ -2540,7 +2560,7 @@ function renderDash(targetKidId?: string) {
   gradesBox.innerHTML = "";
   for (const g of [1, 2, 3, 4, 5, 6]) {
     const curTier = getGradeTier(CURRENT_SUBJ, g);
-    const phs = buildPhases(CURRENT_SUBJ, curTier).filter(p => p.grade === g);
+    const phs = gradePhasesFor(CURRENT_SUBJ, g, curTier);
     const done = phs.filter(p => (curP.stars[p.id] ?? 0) > 0).length;
     const pct = phs.length ? Math.round((done / phs.length) * 100) : 0;
     const tierLabel = curTier === 3 ? "👑 Nível 3 (Mestre)" : curTier === 2 ? "🔥 Nível 2 (Desafio)" : "⭐ Nível 1";

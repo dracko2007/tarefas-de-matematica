@@ -5,7 +5,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-import { SUBJECTS, buildPhases, ensureProblems, topicName, topicLesson, migratePhaseKey } from "./gen";
+import { SUBJECTS, buildPhases, ensureProblems, topicName, topicLesson, migratePhaseKey, gradePhasesFor, isTrail, sessionSize } from "./gen";
 import type { Problem } from "./core";
 import { speechSegments, PAUSE_LONG_MS, PAUSE_SHORT_MS } from "./speech";
 import { TABUADA_DO } from "./subjects/tabuada";
@@ -799,5 +799,36 @@ describe("sincronização — fusão entre aparelhos", () => {
       { updatedAt: 20, profiles: [{ id: "a", name: "A" }, { id: "c", name: "C" }], deleted: ["b"], goals: {} },
     );
     assert.deepEqual(m.profiles.map((p: { id: string }) => p.id).sort(), ["a", "c"]);
+  });
+});
+
+describe("fases — sessão curta, ids únicos e trilha única", () => {
+  test("nenhum id de questão se repete entre fases e níveis", () => {
+    const seen = new Set<string>();
+    for (const subj of SUBJECTS) for (const tier of [1, 2, 3]) for (const ph of buildPhases(subj.id, tier)) {
+      for (const q of ensureProblems(ph)) {
+        assert.ok(!seen.has(q.id), `id repetido: ${q.id}`);
+        assert.ok(q.id.startsWith(`${ph.id}:`), `id fora do padrão: ${q.id}`);
+        seen.add(q.id);
+      }
+    }
+  });
+  test("sessão menor nos anos iniciais e banco de 2× para sortear a cada tentativa", () => {
+    assert.equal(sessionSize("math", 1), 15);
+    assert.equal(sessionSize("math", 2), 15);
+    assert.equal(sessionSize("math", 6), 25);
+    const ph = buildPhases("math", 1).find((p) => p.grade === 1 && p.topicId === "g1-n3")!;
+    assert.equal(ph.qpp, 15);
+    assert.ok(ensureProblems(ph).length >= 30, "banco de 2× a sessão");
+  });
+  test("matérias de texto: série vira uma trilha única numerada 1..n", () => {
+    for (const subj of SUBJECTS.filter((s) => isTrail(s.id))) {
+      for (let g = 1; g <= 6; g++) {
+        const trail = gradePhasesFor(subj.id, g);
+        assert.deepEqual(trail.map((p) => p.index), trail.map((_, i) => i + 1), `${subj.id} ${g}º: numeração da trilha`);
+        assert.ok(trail.length >= 2);
+      }
+    }
+    assert.equal(isTrail("math"), false);
   });
 });

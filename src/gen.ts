@@ -162,10 +162,11 @@ export type SubjectId = "math" | "koku" | "port" | "engl" | "pavn";
 interface SubjectDef {
   id: SubjectId; label: string; jp: string; icon: string;
   topics: GradeTopics;
-  qpp: number;            // questões por fase
+  qpp: number;            // questões por sessão (fase)
+  qppByGrade?: Record<number, number>; // sessão menor para os anos iniciais
 }
 export const SUBJECTS: readonly SubjectDef[] = [
-  { id: "math", label: "Matemática", jp: "算数", icon: "🔢", topics: MATH_TOPICS, qpp: 50 },
+  { id: "math", label: "Matemática", jp: "算数", icon: "🔢", topics: MATH_TOPICS, qpp: 25, qppByGrade: { 1: 15, 2: 15, 3: 20, 4: 25, 5: 25, 6: 25 } },
   { id: "koku", label: "Kokugo", jp: "国語", icon: "🈁", topics: KOKU_TOPICS, qpp: 20 },
   { id: "port", label: "Português", jp: "ポルトガル語", icon: "🇧🇷", topics: PORT_TOPICS, qpp: 20 },
   { id: "engl", label: "Inglês", jp: "英語", icon: "🇺🇸", topics: ENGL_TOPICS, qpp: 20 },
@@ -200,6 +201,22 @@ function getAllTopicsFromSubject(s: SubjectDef): TopicDef[] {
  */
 const PHASE_CACHE = new Map<string, Phase[]>();
 
+/** Fora da Matemática os "níveis" são partes consecutivas do conteúdo, não dificuldade:
+ *  a série vira uma trilha única (Parte 1, 2, 3) com desbloqueio normal e XP igual. */
+export const isTrail = (subject: SubjectId): boolean => subject !== "math";
+
+/** Fases da série na ordem em que a criança as faz (trilha única nas matérias de texto). */
+export function gradePhasesFor(subject: SubjectId, grade: number, tier = 1): Phase[] {
+  if (!isTrail(subject)) return buildPhases(subject, tier).filter((p) => p.grade === grade);
+  return [1, 2, 3].flatMap((t) => buildPhases(subject, t).filter((p) => p.grade === grade));
+}
+
+/** Questões por sessão (fase) desta matéria e série. */
+export function sessionSize(subject: SubjectId, grade: number): number {
+  const def = SUBJECTS.find((s) => s.id === subject) ?? SUBJECTS[0];
+  return def.qppByGrade?.[grade] ?? def.qpp;
+}
+
 export function buildPhases(subject: SubjectId, tier = 1): Phase[] {
   const cacheKey = `${subject}_t${tier}`;
   const cached = PHASE_CACHE.get(cacheKey);
@@ -210,17 +227,20 @@ export function buildPhases(subject: SubjectId, tier = 1): Phase[] {
   for (const gradeStr of Object.keys(def.topics)) {
     const grade = +gradeStr;
     const topics = getTopicsForGrade(def.topics, grade, tier);
+    // trilha única: a numeração continua de onde a parte anterior terminou
+    let offset = 0;
+    if (isTrail(subject)) for (let t = 1; t < tier; t++) offset += getTopicsForGrade(def.topics, grade, t).length;
     topics.forEach((topic, p) => {
       // O id da fase é o id do tópico: inserir um tópico novo no currículo não
       // desloca as estrelas das fases seguintes (o id posicional deslocava).
       phases.push({
         id: tier > 1 ? `${topic.id}_t${tier}` : topic.id,
         grade,
-        index: p + 1,
+        index: p + 1 + offset,
         topicId: topic.id,
         problems: [],      // geradas sob demanda em ensureProblems()
-        qpp: def.qpp,
-        qppTarget: def.qpp,
+        qpp: sessionSize(subject, grade),
+        qppTarget: sessionSize(subject, grade) * 2, // banco = 2× a sessão: cada tentativa sorteia questões diferentes
         tier,
         topic
       });
@@ -272,8 +292,7 @@ export function migratePhaseKey(key: string): string {
 
 export function ensureProblems(phase: Phase): Problem[] {
   if (!phase.problems.length && phase.topic) {
-    phase.problems = generateTopicProblems(phase.topic, phase.id, phase.grade, phase.qppTarget ?? phase.qpp, phase.tier);
-    phase.qpp = phase.problems.length;
+    phase.problems = generateTopicProblems(phase.topic, phase.id, phase.grade, phase.qppTarget ?? phase.qpp * 2, phase.tier);
   }
   return phase.problems;
 }

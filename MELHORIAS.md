@@ -172,38 +172,17 @@ Marcação das evidências: **[testado]** = reproduzido rodando o app; **[códig
   tabuada logo após "+ e − (2 dígitos)"; não depender das fases de números grandes para abrir; incluir 11 e
   12 no seletor. Decidir com os pais se o 1º ano ganha pré-tabuada (contar de 2 em 2, 5 em 5, 10 em 10).
 
-### P1-3. Fases longas, punitivas e sempre iguais [código + testado]
-- **Fato:**
-  - Matemática: 50 questões por fase (`gen.ts:138`) com 5 vidas (`app.ts:1376`). Cinco erros encerram a fase
-    com 0 estrelas (`app.ts:1881`): é preciso ≥ 90% de acerto só para terminar. 3 estrelas exigem **zero**
-    erros (`app.ts:1935`) e o nível seguinte só abre com 3 estrelas em **todas** as fases da série.
-  - A trilha é uma fila única: no 1º ano há 10 fases de números (~450 questões) antes da primeira fase de soma.
-  - Repetir a fase traz as mesmas questões na mesma ordem: a fila não é embaralhada (`app.ts:1375`) e a
-    semente é o id da fase (`core.ts:287-290`).
-  - O id da questão é `${topic.id}:${n}` (`core.ts:316`), igual nos 3 níveis (7.590 ids repetidos):
-    `findProblemById` (`app.ts:459`) devolve a questão do Nível 1 para um erro cometido no Nível 2 ou 3.
-  - Questões do Professor Virtual (`professor-…-Date.now()`) entram em `P.missed`, nunca são encontradas nem
-    removidas, e ocupam as 4 vagas de revisão do Treino Inteligente (`app.ts:475`).
-  - Procurar um id inexistente gera o banco inteiro: abrir o Treino Inteligente trava 0,5 s no PC e 2–3 s com
-    CPU de celular (medido com CPU 4× e 6× mais lenta). Abrir o mapa de uma série gera ~1.000 questões:
-    0,6–0,9 s nas mesmas condições (`ensureProblems` em `app.ts:1038`).
-- **Fazer:** fases de 10–20 questões no 1º e 2º ano (configurável por série); vidas proporcionais ao tamanho
-  (ou só no modo desafio); estrelas por percentual (ex.: 3★ ≥ 95%, 2★ ≥ 85%, 1★ concluiu); liberar o nível
-  seguinte com média de estrelas, não perfeição; trilhas paralelas (números / contas / tabuada) e um teste de
-  nivelamento para pular o que a criança já sabe; embaralhar ordem e alternativas a cada tentativa e variar a
-  semente nos geradores numéricos; id = `${phase.id}:${n}` com migração de `P.missed`; não guardar em `missed`
-  ids efêmeros; índice id→questão por tópico; no mapa, não gerar questões só para mostrar a contagem.
+### P1-3. Fases longas, punitivas e sempre iguais — FEITO
+- Sessão de 15 questões no 1º e 2º ano de Matemática, 20 no 3º, 25 do 4º ao 6º (texto: 20); vidas = ~15% de erro (mín. 3);
+  estrelas por acerto de 1ª: 3★ ≥ 95%, 2★ ≥ 85%, 1★ terminou; o nível seguinte abre com 2★ ou mais em todas as fases.
+- Banco de 2× a sessão: cada tentativa sorteia questões diferentes, em outra ordem, com alternativas embaralhadas.
+- Id da questão = `${idDaFase}:${n}` (único por fase e nível); `findProblemById` gera só a fase certa; questões avulsas do
+  Professor Virtual não entram mais na fila de revisão; o mapa não gera questões só para mostrar a contagem.
+- Pendente: trilhas paralelas (números / contas / tabuada) e teste de nivelamento.
 
-### P1-4. Nas matérias de texto, "níveis" são capítulos trancados [testado]
-- **Fato:** em Kokugo, Português, Inglês e Português Avançado os níveis 1/2/3 não são dificuldade: são
-  partes consecutivas do conteúdo. Ex.: Kokugo 1º ano — N1 hiragana; N2 dakuten e kanji 1–40; N3 partículas e
-  kanji 41–80. Como o nível seguinte exige 3 estrelas (zero erros) em todas as fases, dois terços do
-  conteúdo da série ficam invisíveis. Os rótulos "Desafio (+50% XP)" e "Mestre (2x XP)" não descrevem o
-  conteúdo, e o cartão da série mostra só as fases do nível atual ("0/5" quando a série tem 16).
-- **Fazer:** nessas matérias, mostrar todas as fases da série numa trilha única ("Parte 1/2/3") com o
-  desbloqueio normal (fase anterior com ≥ 1 estrela) e XP igual; manter "nível de dificuldade" só onde ele
-  existe (Matemática). Várias fases de leitura têm só 8–9 questões enquanto a tela promete 20: mostrar o
-  número real antes de gerar, ou ampliar os bancos.
+### P1-4. Nas matérias de texto, "níveis" são capítulos trancados — FEITO
+- Kokugo, Português, Inglês e Português Avançado: a série é uma trilha única (Parte 1, 2, 3), desbloqueio normal pela fase
+  anterior, XP igual, sem seletor de nível. Estrelas já ganhas continuam (os ids das fases não mudaram).
 
 ### P1-5. Professor Virtual repete a mesma questão — FEITO (parcial no 7º–12º ano)
 - **Feito:** validador não confunde mais unidade com variável ("1 L = 1000 mL", "3 m = 300 cm"), aceita minutos
