@@ -6,6 +6,7 @@
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
+[ -f app.js ] || { echo "Compilando o app (primeira vez)..."; npm install --no-audit --no-fund && npm run build; }
 
 echo "========================================================"
 echo "       🎒 Estudos Shougakkou - Servidor Local"

@@ -4,6 +4,11 @@ chcp 65001 > nul
 title Estudos Shougakkou - Servidor Local
 
 cd /d "%~dp0"
+if not exist app.js (
+  echo Compilando o app pela primeira vez...
+  call npm install --no-audit --no-fund
+  call npm run build
+)
 
 echo ========================================================
 echo        Estudos Shougakkou - Servidor Local
@@ -44,11 +49,8 @@ echo AVISO: Ollama nao encontrado -- o Professor Virtual usara o banco local de 
 where node > nul 2>&1
 if errorlevel 1 goto sem_node
 
-REM Libera as portas 8931/9000 caso um processo travado de sessao anterior
-REM esteja com a 9000 ocupada -- isso derrubava o Node inteiro com
-REM EADDRINUSE antes da API/TTS subir, mesmo com a 8931 livre.
-for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":8931 .*LISTENING"') do taskkill /F /PID %%p > nul 2>&1
-for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":9000 .*LISTENING"') do taskkill /F /PID %%p > nul 2>&1
+REM Se as portas 8931/9000 ja estiverem em uso por outro programa, o Node avisa (EADDRINUSE);
+REM este script nao encerra processos alheios.
 
 REM server.js agora serve o app (porta 8931) e a API de voz/IA (porta 9000)
 REM num unico processo -- nao precisa mais de Python.
@@ -56,33 +58,10 @@ start "Estudos Shougakkou - Servidor" cmd /k "cd /d ""%~dp0"" && node server.js"
 goto aguardar_servidor
 
 :sem_node
-echo AVISO: Node.js nao encontrado. Instalando o Node.js voce ganha o app
-echo completo (Matematica, Kokugo, Portugues, Ingles, chat, voz e Professor Virtual).
-echo Tentando abrir so os arquivos estaticos com Python (sem chat/voz)...
-echo.
-where py > nul 2>&1
-if not errorlevel 1 goto iniciar_py
-where python > nul 2>&1
-if not errorlevel 1 goto iniciar_python
-where python3 > nul 2>&1
-if not errorlevel 1 goto iniciar_python3
-
-echo ERRO: nem Node.js nem Python foram encontrados neste computador.
-echo Instale o Node.js (recomendado) ou o Python e marque "Add to PATH".
+echo ERRO: Node.js nao encontrado. Instale o Node.js (https://nodejs.org) e abra este arquivo de novo.
+echo (Um servidor "so de arquivos" nao e usado: ele exporia o .env e a pasta data.)
 pause
 exit /b 1
-
-:iniciar_py
-start "Estudos Shougakkou - Servidor (sem chat/voz)" cmd /k "cd /d ""%~dp0"" && py -m http.server 8931 --bind 127.0.0.1"
-goto abrir_navegador
-
-:iniciar_python
-start "Estudos Shougakkou - Servidor (sem chat/voz)" cmd /k "cd /d ""%~dp0"" && python -m http.server 8931 --bind 127.0.0.1"
-goto abrir_navegador
-
-:iniciar_python3
-start "Estudos Shougakkou - Servidor (sem chat/voz)" cmd /k "cd /d ""%~dp0"" && python3 -m http.server 8931 --bind 127.0.0.1"
-goto abrir_navegador
 
 :aguardar_servidor
 echo Aguardando o servidor (App) ficar online...

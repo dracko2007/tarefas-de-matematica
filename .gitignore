@@ -10,3 +10,4 @@ data/students.json
 data/
 .claude/settings.local.json
 dist-site/
+app.js

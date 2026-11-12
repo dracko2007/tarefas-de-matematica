@@ -163,7 +163,7 @@ export function pickOf<T>(r: Rnd, arr: readonly T[]): T {
   return arr[Math.floor(r() * arr.length)];
 }
 export function glyph(ch: string, size = 3.6): string {
-  return `<span style="font-size:${size}rem;font-weight:900;line-height:1;display:inline-block;padding:2px 8px">${ch}</span>`;
+  return `<span lang="ja" style="font-size:${size}rem;font-weight:900;line-height:1;display:inline-block;padding:2px 8px">${ch}</span>`;
 }
 
 /* ---------------- aulas: ensinar ANTES de exercitar ---------------- */

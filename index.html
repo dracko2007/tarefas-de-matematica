@@ -76,7 +76,7 @@
       </div>
       <div class="home-actions-grid">
         <button id="btn-tabuada" class="action-tile" style="--t:#e8590c"><span class="at-icon">✖️</span><span class="at-label">Tabuada（九九）</span><span class="at-desc">Veja, ouça e pratique do 1 ao 10</span></button>
-        <button id="btn-mario-world" class="action-tile" style="--t:#e52521" onclick="window.location.href='mario-world.html'"><span class="at-icon">🍄</span><span class="at-label">Mundo Mario</span><span class="at-desc">Aventura com contas e fases</span></button>
+        <button id="btn-mario-world" class="action-tile" style="--t:#e52521"><span class="at-icon">🍄</span><span class="at-label">Mundo Mario</span><span class="at-desc">Aventura com contas e fases</span></button>
         <button id="btn-smart" class="action-tile" style="--t:#7048e8"><span class="at-icon">🧠</span><span class="at-label">Treino Inteligente</span><span class="at-desc">Focado no que precisa reforçar</span></button>
         <button id="btn-anzan" class="action-tile" style="--t:#1971c2"><span class="at-icon">🧮</span><span class="at-label">Anzan（暗算）</span><span class="at-desc">Cálculo mental cronometrado</span></button>
         <button id="btn-professor" class="action-tile" style="--t:#12b886"><span class="at-icon">🎓</span><span class="at-label">Professor Virtual</span><span class="at-desc">Explicações passo a passo</span></button>
@@ -445,6 +445,14 @@
     <div id="parent-list"></div>
     <h3>☁️ Sincronização entre aparelhos</h3>
     <div id="cloud-panel"></div>
+    <h3>💾 Backup deste aparelho</h3>
+    <p class="muted">Salva (ou restaura) perfis, estrelas e XP num arquivo. Use antes de limpar os dados do navegador ou ao trocar de aparelho sem a nuvem.</p>
+    <div class="home-row">
+      <button id="btn-backup-export" class="ghost-btn">⬇️ Salvar backup</button>
+      <button id="btn-backup-import" class="ghost-btn">⬆️ Restaurar backup</button>
+      <input id="backup-file" type="file" accept="application/json,.json" hidden>
+    </div>
+    <p id="backup-msg" class="muted" role="status"></p>
     <h3>🎬 Vídeos liberados no YouTube</h3>
     <p class="muted">Somente estes vídeos aparecem para os alunos na hora da recompensa.</p>
     <div class="yt-input-row">

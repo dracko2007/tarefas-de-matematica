@@ -1437,3 +1437,6 @@ input[type="date"].age-input{width:160px;min-width:160px;font-family:inherit;fon
   body.in-lesson .choice{font-size:1.25rem;padding:10px 6px}
   body.in-lesson .q-actions{margin-top:8px}
 }
+
+/* Texto japonês: o navegador escolhe a forma japonesa dos kanji (e não a chinesa) e uma fonte do sistema */
+:lang(ja){font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic","Meiryo","Noto Sans CJK JP","Noto Sans JP",system-ui,sans-serif}

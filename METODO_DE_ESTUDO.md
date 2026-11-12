@@ -4,7 +4,7 @@ Cada matéria segue o mesmo caminho, como numa aula de verdade:
 
 1. **📖 Aula** — cartões curtos que *ensinam* o tópico antes de qualquer exercício: conceito → exemplos com áudio (português, inglês ou japonês) → "vamos fazer juntos" → resumo → dica do professor para fixar em casa. A aula abre sozinha na primeira vez que a criança entra num tópico e pode ser revista a qualquer momento pelo botão **📖 Aula** do mapa (ou **Rever a aula** antes de começar a fase).
 2. **✏️ Exercícios** — 3 níveis por série: ⭐ Fundamentos, 🔥 Desafio, 👑 Mestre. Errou? **"Como resolver?"** mostra o passo a passo, lido em voz alta (em português; em inglês/japonês só as frases desses idiomas).
-3. **⭐⭐⭐ Domínio** — 3 estrelas = fase sem erros. O nível seguinte só abre quando **todas** as fases do nível atual da série têm 3 estrelas.
+3. **⭐⭐⭐ Domínio** — 3 estrelas = ≥ 95% de acerto de primeira (2★ ≥ 85%). O nível seguinte (Matemática) abre quando **todas** as fases do nível atual têm 2★ ou mais; nas demais matérias a série é uma trilha única (Parte 1, 2, 3).
 4. **🧠 Revisão espaçada** — o Treino Inteligente reapresenta o que errou e o que está "vencendo" (1, 2, 4, 7 e 15 dias).
 
 ## Novidades desta versão
@@ -168,6 +168,6 @@ Regra de ouro do app: 2–5 min de foco por ano de idade, com pausa de 5 min.
 
 ## Avisos honestos
 
-- Os bancos têm de ~10 a 50 questões por fase; as fases menores se repetem mais rápido. Dá para ampliá-los sem mexer em código de tela: basta acrescentar linhas nos arquivos de `src/subjects/`.
-- A lista dos 1.026 kanji (leituras, significados e palavras de exemplo) foi redigida de memória e só conferida automaticamente quanto a contagem, duplicatas e formato. Vale uma checagem por quem lê japonês antes de confiar 100% (um kanji errado ensina errado).
+- Cada fase sorteia a sessão (15 a 25 questões em Matemática, 20 nas demais) de um banco de 2× o tamanho; as fases com banco pequeno repetem mais rápido. Dá para ampliá-los sem mexer em código de tela: basta acrescentar linhas nos arquivos de `src/subjects/`.
+- Os 1.026 kanji foram conferidos contra o KANJIDIC2/JMdict (série, leituras on/kun e palavras de exemplo): sem divergências.
 - Nas dicas de leitura do Kokugo o rōmaji é Hepburn (shi, chi, tsu); a escola japonesa ensina kunrei-shiki (si, ti, tu) no 3º ano — a aula de ローマ字 explica a diferença.

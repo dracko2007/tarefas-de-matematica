@@ -24,14 +24,6 @@ const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
 
-// Tentar carregar SQLite3 (se instalado)
-let appDB = null;
-try {
-  appDB = require('./db');
-} catch (e) {
-  console.warn('⚠️  SQLite3 não disponível, usando fallback JSON');
-}
-
 // Carrega .env (se existir) sem dependências externas — permite manter a chave
 // fora do código-fonte e não precisar passá-la manualmente toda vez.
 function loadDotEnv() {
@@ -1063,7 +1055,16 @@ function startProfessorFactory() {
   });
 }
 
+/** Só aceita o Host do próprio computador: impede DNS rebinding (site de fora falando com a API local). */
+const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost']);
+
 function handleRequest(req, res) {
+  const hostName = String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
+  if (!ALLOWED_HOSTS.has(hostName)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Host não permitido');
+    return;
+  }
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
   const query = parsedUrl.query;
@@ -1471,19 +1472,7 @@ function listen(port, label) {
   return srv;
 }
 
-// Inicializar banco de dados antes de criar servidores
 async function startServers() {
-  if (appDB) {
-    try {
-      await appDB.init();
-      console.log('✅ Banco SQLite3 inicializado');
-    } catch (e) {
-      console.error('❌ Erro ao inicializar SQLite3:', e.message);
-      console.warn('⚠️  Continuando com fallback JSON...');
-      appDB = null;
-    }
-  }
-
   console.log(`
 ╔════════════════════════════════════════════╗
 ║   🚀 Estudos Shougakkou — servidor local   ║

@@ -818,8 +818,8 @@ function fillProfileSelect() {
     item.setAttribute("role", "menuitem");
     item.style.setProperty("--pc", pr.color);
     item.innerHTML = `
-      <span class="psw-item-avatar">${pr.admin ? "P&M" : pr.name.slice(0, 2).toUpperCase()}</span>
-      <span class="psw-item-info"><b>${pr.name}</b><span>${pr.admin ? "administração" : `${kp.xp} XP`}</span></span>
+      <span class="psw-item-avatar">${pr.admin ? "P&amp;M" : escapeHtml(pr.name.slice(0, 2).toUpperCase())}</span>
+      <span class="psw-item-info"><b>${escapeHtml(pr.name)}</b><span>${pr.admin ? "administração" : `${kp.xp} XP`}</span></span>
       ${pr.id === ACTIVE.id ? '<span class="psw-item-check">✓</span>' : ""}`;
     item.onclick = () => {
       closeProfileSwitcher();
@@ -1001,6 +1001,7 @@ $("btn-load-yt").onclick = () => {
   inp.value = "";
 };
 $("btn-smart").onclick = () => startSmartPractice();
+$("btn-mario-world").onclick = () => { window.location.href = "mario-world.html"; };
 
 function renderHomeVideoChoice() {
   const wrap = $("home-youtube-choice");
@@ -2244,7 +2245,7 @@ function convoBubble(role: "bot" | "user", text: string, hint?: string): HTMLDiv
   const log = $("convo-log");
   const div = document.createElement("div");
   div.className = "convo-bubble " + (role === "bot" ? "convo-bot" : "convo-user");
-  div.innerHTML = `<div>${text}</div>` + (hint ? `<div class="convo-hint">${hint}</div>` : "");
+  div.innerHTML = `<div>${escapeHtml(text)}</div>` + (hint ? `<div class="convo-hint">${escapeHtml(hint)}</div>` : "");
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
   return div;
@@ -3705,8 +3706,8 @@ function renderProfiles() {
     const birthField = pr.admin ? "" :
       `<label class="age-edit">Nascimento <input type="date" class="age-input" value="${pr.birth ?? ""}" data-birth-for="${pr.id}"> <span class="muted">(${ageOf(pr)} anos)</span></label>
        <button class="danger-btn del-btn" data-del-for="${pr.id}">Excluir perfil</button>`;
-    card.innerHTML = `<div class="avatar">${pr.admin ? "P&M" : pr.name.slice(0, 2).toUpperCase()}</div>
-      <b>${pr.name}</b><div class="sub">${pr.admin ? "administração" : `${kp.xp} XP • ${Object.values(kp.stars).filter(s => s > 0).length} fases`}</div>${birthField}`;
+    card.innerHTML = `<div class="avatar">${pr.admin ? "P&amp;M" : escapeHtml(pr.name.slice(0, 2).toUpperCase())}</div>
+      <b>${escapeHtml(pr.name)}</b><div class="sub">${pr.admin ? "administração" : `${kp.xp} XP • ${Object.values(kp.stars).filter(s => s > 0).length} fases`}</div>${birthField}`;
     card.onclick = () => { if (pr.admin) gateAdmin(() => switchProfile(pr.id)); else switchProfile(pr.id); };
     list.appendChild(card);
   }
@@ -3794,7 +3795,7 @@ function renderContest() {
     div.style.setProperty("--pc", row.kid.color);
     div.innerHTML = `
       <span class="medal">${medals[idx] ?? `${idx + 1}º`}</span>
-      <b>${row.kid.name}</b>
+      <b>${escapeHtml(row.kid.name)}</b>
       <span class="cstat">${row.r.xp} XP</span>
       <span class="cstat">${row.r.e} erros</span>
       <span class="cstat">${row.r.m} min</span>
@@ -3873,7 +3874,7 @@ function renderParent() {
     card.className = "kid-card";
     card.style.setProperty("--pc", kid.color);
     card.innerHTML = `
-      <div class="kid-head"><div class="avatar">${kid.name.slice(0, 2).toUpperCase()}</div><b>${kid.name}</b>
+      <div class="kid-head"><div class="avatar">${escapeHtml(kid.name.slice(0, 2).toUpperCase())}</div><b>${escapeHtml(kid.name)}</b>
         <label class="goal-edit">Meta diária: <input type="number" min="20" step="10" value="${goalVal}" data-goal-for="${kid.id}"> <label><input type="checkbox" data-auto-goal="${kid.id}" ${isAuto ? "checked" : ""}> automática</label> <button class="ghost-btn goal-save" data-save-goal="${kid.id}">Salvar meta</button></label>
         <span class="muted">${ageOf(kid)} anos • sessão ~${Math.min(25, Math.max(10, Math.round(ageOf(kid) * 2.5)))} min</span></div>
       <div class="kid-stats">
@@ -3931,7 +3932,7 @@ function renderParent() {
       <h4>Pontos de atenção (&lt;75% de acerto)</h4>
       ${weakHtml}
       <div class="kid-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
-        <button class="big-btn alt kid-dash-btn" data-dash-kid="${kid.id}">📈 Ver Gráficos e Desempenho de ${kid.name}</button>
+        <button class="big-btn alt kid-dash-btn" data-dash-kid="${kid.id}">📈 Ver Gráficos e Desempenho de ${escapeHtml(kid.name)}</button>
         <button class="danger-btn">Resetar tudo do perfil</button>
       </div>`;
     const btn = card.querySelector(".danger-btn") as HTMLButtonElement;
@@ -4041,7 +4042,7 @@ function renderYtAllowList() {
   list.forEach((v, i) => {
     const row = document.createElement("div");
     row.className = "yt-allow-row";
-    row.innerHTML = `<b>${v.label || v.id}</b><span class="muted">${v.id}</span>`;
+    row.innerHTML = `<b>${escapeHtml(v.label || v.id)}</b><span class="muted">${v.id}</span>`;
     const del = document.createElement("button");
     del.className = "danger-btn del-btn";
     del.textContent = "Remover";
@@ -4085,14 +4086,6 @@ if (btnAdminToStud) {
     switchProfile(kid.id);
   };
 }
-const btnAdminCloseStudy = $("btn-admin-close-study");
-if (btnAdminCloseStudy) {
-  btnAdminCloseStudy.onclick = () => {
-    const kid = REG.profiles.find(p => !p.admin) ?? REG.profiles[0];
-    switchProfile(kid.id);
-  };
-}
-
 function last7Keys(): string[] {
   const keys: string[] = [];
   for (let i = 6; i >= 0; i--) {
@@ -4422,6 +4415,74 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   });
 }
+
+/* Kanji/kana recebem lang="ja" (forma japonesa dos caracteres e fonte correta), onde quer que a tela os escreva. */
+const JA_CLASS = "[\\u3000-\\u303f\\u3040-\\u30ff\\u31f0-\\u31ff\\u4e00-\\u9fff\\uff00-\\uffef]+";
+const JA_TEST = new RegExp(JA_CLASS); // sem flag g: .test não guarda estado
+function markJapanese(root: Node) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const todo: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n as Text;
+    const parent = t.parentElement;
+    if (!parent || parent.closest("[lang=ja],script,style,textarea,input")) continue;
+    if (JA_TEST.test(t.data)) todo.push(t);
+  }
+  for (const t of todo) {
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const m of t.data.matchAll(new RegExp(JA_CLASS, "g"))) {
+      if (m.index! > last) frag.append(t.data.slice(last, m.index));
+      const span = document.createElement("span");
+      span.lang = "ja"; span.textContent = m[0];
+      frag.append(span);
+      last = m.index! + m[0].length;
+    }
+    if (last < t.data.length) frag.append(t.data.slice(last));
+    t.replaceWith(frag);
+  }
+}
+new MutationObserver((muts) => {
+  for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1 || n.nodeType === 3) markJapanese(n.nodeType === 3 ? n.parentNode! : n);
+}).observe(document.body, { childList: true, subtree: true });
+
+/* ---------------- backup do aparelho ---------------- */
+function backupMsg(text: string) { const el = document.getElementById("backup-msg"); if (el) el.textContent = text; }
+$("btn-backup-export").onclick = () => {
+  const data: Record<string, string> = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i)!;
+    if (k.startsWith("shougaku_")) data[k] = localStorage.getItem(k) ?? "";
+  }
+  const blob = new Blob([JSON.stringify({ app: "estudos-shougakkou", version: 1, exportedAt: new Date().toISOString(), data })], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `estudos-backup-${todayKey()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  backupMsg(`Backup salvo (${Object.keys(data).length} itens). Guarde o arquivo: ele contém os perfis e o progresso.`);
+};
+$("btn-backup-import").onclick = () => ($("backup-file") as HTMLInputElement).click();
+($("backup-file") as HTMLInputElement).onchange = async (ev) => {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (parsed?.app !== "estudos-shougakkou" || typeof parsed.data !== "object" || parsed.data === null) throw new Error("formato");
+    const entries = Object.entries(parsed.data as Record<string, unknown>).filter(([k, v]) => k.startsWith("shougaku_") && typeof v === "string");
+    if (!entries.length) throw new Error("vazio");
+    if (!window.confirm(`Restaurar ${entries.length} itens deste backup? Isso substitui o progresso e os perfis deste aparelho.`)) return;
+    for (const [k, v] of entries) localStorage.setItem(k, v as string);
+    backupMsg("Backup restaurado. Recarregando…");
+    window.setTimeout(() => location.reload(), 600);
+  } catch {
+    backupMsg("Esse arquivo não parece um backup do Estudos Shougakkou.");
+  }
+};
+// pede armazenamento "persistente": o navegador não apaga o progresso para liberar espaço
+void navigator.storage?.persist?.().catch(() => false);
 
 /* ---------------- boot ---------------- */
 $("btn-focus-cam-toggle").onclick = () => toggleFocusCam();
