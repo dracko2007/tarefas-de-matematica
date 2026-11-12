@@ -20,8 +20,10 @@ import { CURRICULUM } from "./curriculum";
 
 /* ---------------- perfis e estado persistente ---------------- */
 interface DayState {
-  key: string; xpToday: number; frozen: boolean; blockedPhone: boolean;
+  key: string; xpToday: number;
   errorsToday: number; minutesToday: number; goalMet: boolean; ytLeft: number; // ytLeft em segundos
+  secondsToday?: number;   // tempo de estudo do dia em segundos (minutesToday sai daqui)
+  xpTraining?: number;     // XP de treino/reforço já pago hoje (tem teto diário)
 }
 export interface Progress {
   xp: number;                              // XP efetivo (banca de prêmios)
@@ -36,6 +38,8 @@ export interface Progress {
   missed: { qid: string; tid: string; due: string }[]; // erros aguardando revisão entre sessões
   updatedAt?: number; // carimbo de gravação — resolve conflitos ao sincronizar com o servidor
   tiers?: Record<string, number>;          // chave `${subj}_g${grade}` -> 1 | 2 | 3
+  redeemedMin?: number;                    // minutos de celular já usados (resgatados pelos pais)
+  redemptions?: { ts: number; min: number }[]; // histórico de resgates, mais recente primeiro
   unlockAll?: boolean;                     // se true, desbloqueia todas as fases e níveis do mapa
   aulas?: Record<string, number>;          // topicId -> quando a aula foi concluída (a 1ª fase do tópico abre pela aula)
   professor?: {
@@ -163,12 +167,13 @@ let ACTIVE = REG.profiles.find(p => p.id === REG.activeId) ?? REG.profiles[0];
 if (typeof window !== "undefined") window.setTimeout(syncRegistryWithServer, 500);
 
 function freshDay(): DayState {
-  return { key: todayKey(), xpToday: 0, frozen: false, blockedPhone: false, errorsToday: 0, minutesToday: 0, goalMet: false, ytLeft: 0 };
+  return { key: todayKey(), xpToday: 0, errorsToday: 0, minutesToday: 0, secondsToday: 0, xpTraining: 0, goalMet: false, ytLeft: 0 };
 }
 function normalizeDay(d: Partial<DayState> | undefined): DayState {
   return {
-    key: d?.key ?? todayKey(), xpToday: d?.xpToday ?? 0, frozen: !!d?.frozen, blockedPhone: !!d?.blockedPhone,
-    errorsToday: d?.errorsToday ?? 0, minutesToday: d?.minutesToday ?? 0, goalMet: !!d?.goalMet, ytLeft: d?.ytLeft ?? 0,
+    key: d?.key ?? todayKey(), xpToday: d?.xpToday ?? 0,
+    errorsToday: d?.errorsToday ?? 0, minutesToday: d?.minutesToday ?? 0,
+    secondsToday: d?.secondsToday ?? (d?.minutesToday ?? 0) * 60, xpTraining: d?.xpTraining ?? 0, goalMet: !!d?.goalMet, ytLeft: d?.ytLeft ?? 0,
   };
 }
 function emptyProgress(): Progress {
@@ -222,6 +227,8 @@ function loadProgress(id: string): Progress {
       base.missed = Array.isArray(saved.missed) ? saved.missed : [];
       base.tiers = (saved.tiers && typeof saved.tiers === "object") ? saved.tiers : {};
       base.unlockAll = !!saved.unlockAll;
+      base.redeemedMin = Number(saved.redeemedMin) || 0;
+      base.redemptions = Array.isArray(saved.redemptions) ? saved.redemptions : [];
       base.updatedAt = Number(saved.updatedAt) || 0;
       if (saved.day && typeof saved.day === "object") base.day = saved.day as DayState;
       // Sem esta linha o bloco do Professor Virtual era descartado a cada
@@ -366,15 +373,15 @@ function pushRegistryToServer() {
 const XP_PER_HOUR = 1000; // 1000 XP = 1 hora de celular
 const DEFAULT_GOAL_XP = 150;
 const YT_REWARD_SEC = 3600;
+/** Minutos de celular disponíveis: 1.000 XP = 1 h, menos o que os pais já resgataram. */
 function phoneMinutes(p: Progress = P): number {
-  return p.day.blockedPhone ? 0 : Math.floor(p.xp / XP_PER_HOUR) * 60;
+  return Math.max(0, Math.floor(p.xp / XP_PER_HOUR) * 60 - (p.redeemedMin ?? 0));
 }
-function autoDailyGoalFor(pr: ProfileMeta, kp: Progress): number {
-  const age = ageOf(pr);
-  const rows = kp.log.filter(r => r.ok === 1);
-  const avgSeconds = rows.length ? rows.reduce((s, r) => s + r.dt, 0) / rows.length : 5;
-  const focusMinutes = Math.min(5, Math.max(2, age * 0.3));
-  return Math.max(100, Math.round(avgSeconds * 50 * 10 / focusMinutes));
+/** Meta = o que uma sessão ideal rende: minutos da sessão (pela idade) × ~3 questões/min × 10 XP × 0,8.
+ *  Não depende da velocidade da criança (antes, quem demorava mais ganhava meta maior). */
+function autoDailyGoalFor(pr: ProfileMeta, _kp: Progress): number {
+  const sessionMin = Math.min(25, Math.max(10, Math.round(ageOf(pr) * 2.5)));
+  return Math.max(100, Math.round((sessionMin * 24) / 10) * 10);
 }
 function dailyGoalFor(pr: ProfileMeta, kp: Progress): number {
   if (REG.autoGoals?.[pr.id] !== false) return autoDailyGoalFor(pr, kp);
@@ -383,21 +390,31 @@ function dailyGoalFor(pr: ProfileMeta, kp: Progress): number {
 function dailyGoal(): number {
   return dailyGoalFor(ACTIVE, P);
 }
-function addXp(n: number) {
-  if (ACTIVE.admin || P.day.frozen) return;
+/** XP pago por treino/reforço/Anzan/conversa (e por refazer fase já conquistada) tem teto por dia:
+ *  sem ele dava para "fabricar" celular repetindo a tabuada do 1. A 1ª conquista de uma fase não tem teto. */
+const TRAINING_XP_CAP = 200;
+/** Devolve o XP realmente creditado (pode ser menor que `n` por causa do teto). */
+function addXp(n: number, source: "fase" | "treino" = "fase"): number {
+  if (ACTIVE.admin || n <= 0) return 0;
+  if (source === "treino") {
+    n = Math.min(n, Math.max(0, TRAINING_XP_CAP - (P.day.xpTraining ?? 0)));
+    P.day.xpTraining = (P.day.xpTraining ?? 0) + n;
+  }
   P.xp += n;
   P.day.xpToday += n;
-  if (!ACTIVE.admin && !P.day.goalMet && P.day.xpToday >= dailyGoal()) {
+  if (!P.day.goalMet && P.day.xpToday >= dailyGoal()) {
     P.day.goalMet = true;
     if (P.day.ytLeft <= 0) P.day.ytLeft = YT_REWARD_SEC;
     fanfare();
   }
+  return n;
 }
-// Perder as vidas encerra a fase, mas NÃO deve apagar o XP que a criança já
-// ganhou no dia nem bloquear o celular sozinho — isso puniria 5 erros em UMA
-// fase de 50 questões com a perda do dia inteiro. A sessão apenas termina sem
-// o bônus de conclusão (ver finishLesson); nada do que já foi ganho é revertido.
-function freezeDay() { /* intencionalmente não-destrutivo */ }
+/** Soma tempo de estudo em segundos; os minutos do dia saem do total (sessões curtas não zeram mais). */
+function addStudySeconds(sec: number) {
+  P.day.secondsToday = (P.day.secondsToday ?? 0) + Math.max(0, Math.round(sec));
+  P.day.minutesToday = Math.round(P.day.secondsToday / 60);
+  P.historyStats[P.day.key] = { e: P.day.errorsToday, m: P.day.minutesToday };
+}
 function resetProfile(id: string) {
   localStorage.removeItem(progKey(id));
   pushServerProgress(id, emptyProgress(), true); // limpa no servidor tambem: evita ressuscitar pela sincronizacao
@@ -651,8 +668,7 @@ function hud() {
   if (pswName) pswName.textContent = ACTIVE.name;
   const prize = $("hud-prize");
   prize.hidden = !!ACTIVE.admin;
-  prize.textContent = P.day.blockedPhone ? "Celular: bloqueado hoje"
-    : `Meta ${P.day.xpToday}/${dailyGoal()} XP • Celular: ${phoneMinutes()} min`;
+  prize.textContent = `Meta ${P.day.xpToday}/${dailyGoal()} XP • Celular: ${phoneMinutes()} min`;
 }
 function heartsHud(n: number) {
   const el = $("hud-hearts");
@@ -998,8 +1014,6 @@ function renderHome() {
   $("session-hint").textContent = ACTIVE.admin ? "" :
     `Sessão ideal para ${ageOf(ACTIVE)} anos: ~${suggestedSessionMin()} min com pausa de 5 (regra: 2–5 min de foco por ano de idade).`;
   $("home-prize-note").textContent = ACTIVE.admin ? "Você está no perfil Pai&Mãe (administração)."
-    : P.day.blockedPhone ? "Errou as 5 vidas hoje: XP do dia zerado e celular bloqueado até amanhã."
-    : P.day.frozen ? "Dia congelado: o XP de hoje não está contando mais."
     : `Prêmio: ${XP_PER_HOUR} XP = 1 hora de celular. Você tem ${phoneMinutes()} min e faltam ${XP_PER_HOUR - (P.xp % XP_PER_HOUR)} XP para a próxima hora.`;
   $("bank-info").textContent = `${totalQuestions(PHASES)} exercícios disponíveis com explicação passo a passo.`;
 }
@@ -1111,7 +1125,7 @@ let L: LessonState | null = null;
 function beginLesson(l: Omit<LessonState, "startWall" | "plannedTotal" | "failedOnce">) {
   L = { ...l, startWall: Date.now(), plannedTotal: l.queue.length, failedOnce: new Set<string>() };
   FOCUS_DISTRACTIONS_COUNT = 0;
-  FOCUS_XP_BLOCKED = false;
+  noteStudyStart();
   startGamma();
   const foot = $("lesson-foot-note");
   foot.hidden = true;
@@ -1601,6 +1615,11 @@ function fxKurakka() {
 
 /* ---------------- PAUSA SAUDÁVEL (INTERVALO DE DESCANSO) ---------------- */
 let CONTINUOUS_STUDY_SEC = 0;
+let LAST_STUDY_END = 0;
+/** Quem volta depois de um descanso longo (15 min+) não recebe a pausa obrigatória logo na 1ª lição. */
+function noteStudyStart() {
+  if (LAST_STUDY_END && Date.now() - LAST_STUDY_END > 15 * 60_000) CONTINUOUS_STUDY_SEC = 0;
+}
 let breakTimerInterval: number | null = null;
 let breakSecondsLeft = 300;
 let breakResumeCb: (() => void) | null = null;
@@ -1923,23 +1942,26 @@ function finishLesson(failed: boolean) {
   if (!failed) stars = L.mistakes === 0 ? 3 : L.mistakes <= 2 ? 2 : 1;
 
   // tempo de estudo e erros de hoje (campeonato + meta)
-  const mins = Math.max(0, Math.round((Date.now() - L.startWall) / 60000));
-  P.day.minutesToday += mins;
   P.day.errorsToday += L.mistakes;
-  P.historyStats[P.day.key] = { e: P.day.errorsToday, m: P.day.minutesToday };
+  addStudySeconds((Date.now() - L.startWall) / 1000);
+  LAST_STUDY_END = Date.now();
 
   const previousStars = L.phase ? (P.stars[L.phase.id] ?? 0) : 0;
   const tierMult = L.phase?.tier === 3 ? 2 : L.phase?.tier === 2 ? 1.5 : 1;
-  const baseGain = FOCUS_XP_BLOCKED ? 0 : (L.firstTryCorrect * 10 + (failed ? 0 : 20 * stars));
+  const baseGain = L.firstTryCorrect * 10 + (failed ? 0 : 20 * stars);
+  let wantedXp = 0, grantedXp = 0;
 
   if (L.phase) {
     const id = L.phase.id;
     P.stars[id] = Math.max(previousStars, stars);
     if (!failed) P.bestTime[id] = Math.min(P.bestTime[id] ?? Infinity, totalTime);
-    if (previousStars < 3 && !FOCUS_XP_BLOCKED) addXp(Math.round(baseGain * tierMult));
-    if (failed) freezeDay();
+    if (previousStars < 3) {
+      wantedXp = Math.round(baseGain * tierMult);
+      grantedXp = addXp(wantedXp, previousStars > 0 ? "treino" : "fase"); // refazer fase conquistada = treino
+    }
   } else {
-    if (!FOCUS_XP_BLOCKED) addXp(Math.round(L.firstTryCorrect * 8 * tierMult));
+    wantedXp = Math.round(L.firstTryCorrect * 8 * tierMult);
+    grantedXp = addXp(wantedXp, "treino");
   }
 
   const donePhase = L.phase;
@@ -2039,9 +2061,9 @@ function finishLesson(failed: boolean) {
     : "Fase concluída!";
   const avg = L.times.length ? totalTime / L.times.length : 0;
   const goalNote = !ACTIVE.admin && P.day.goalMet ? `<div class="stat-line good"><span>Meta do dia</span><b>✔ Batida! YouTube liberado</b></div>` : "";
-  const focusNote = FOCUS_XP_BLOCKED 
-    ? `<div class="stat-line bad"><span>Modo Foco</span><b>🚫 XP zerado (${FOCUS_DISTRACTIONS_COUNT} distrações na fase)</b></div>`
-    : FOCUS_DISTRACTIONS_COUNT > 0 
+  const capNote = grantedXp < wantedXp && !ACTIVE.admin
+    ? `<div class="stat-line"><span>XP de treino</span><b>Limite de hoje atingido (${TRAINING_XP_CAP} XP)</b></div>` : "";
+  const focusNote = FOCUS_DISTRACTIONS_COUNT > 0 
     ? `<div class="stat-line"><span>Distrações na lição</span><b>${FOCUS_DISTRACTIONS_COUNT} aviso(s)</b></div>`
     : "";
   const challengeStat = targetTime > 0 ? `
@@ -2059,7 +2081,7 @@ function finishLesson(failed: boolean) {
     <div class="stat-line"><span>Tempo total</span><b>${fmtT(totalTime)}</b></div>
     ${challengeStat}
     <div class="stat-line"><span>Tempo médio por questão</span><b>${fmtT(avg)}</b></div>
-    <div class="stat-line"><span>Vidas restantes</span><b>${Math.max(0, L.hearts)}</b></div>${focusNote}${goalNote}`;
+    <div class="stat-line"><span>Vidas restantes</span><b>${Math.max(0, L.hearts)}</b></div>${focusNote}${capNote}${goalNote}`;
 
   const navigateNext = (targetAction: () => void) => {
     if (shouldTakeBreak()) {
@@ -2190,7 +2212,7 @@ async function sendChatMessage() {
     convoBubble("bot", data.en, data.pt);
     CHAT.history.push({ role: "bot", text: data.en });
     speak(data.en, "en-US");
-    addXp(5); save(); hud();
+    addXp(5, "treino"); save(); hud();
   } catch {
     loading.remove();
     convoBubble("bot", "Oops! I could not reach the AI.", "Não consegui falar com o servidor de IA. Rode 'npm run server' no terminal e recarregue a página.");
@@ -2603,6 +2625,7 @@ function buildRound(cfg: AnzanCfg): { terms: number[]; answer: number } {
 }
 
 function anzanStart() {
+  noteStudyStart();
   AR = { round: 0, correct: 0, times: [], log: [], startWall: Date.now() };
   startGamma();
   $("anzan-progress").style.width = "0%";
@@ -2712,10 +2735,10 @@ function anzanFinish() {
   stopGamma();
   const avg = ar.times.length ? ar.times.reduce((s, t) => s + t, 0) / ar.times.length : 0;
   const pct = Math.round((ar.correct / AC.rounds) * 100);
-  P.day.minutesToday += Math.max(0, Math.round((Date.now() - ar.startWall) / 60000));
   P.day.errorsToday += AC.rounds - ar.correct;
-  P.historyStats[P.day.key] = { e: P.day.errorsToday, m: P.day.minutesToday };
-  addXp(ar.correct * 5);
+  addStudySeconds((Date.now() - ar.startWall) / 1000);
+  LAST_STUDY_END = Date.now();
+  addXp(ar.correct * 5, "treino");
   save(); hud();
   $("flash-num").textContent = pct >= 80 ? "すごい!" : pct >= 50 ? "Bom!" : "Continue treinando!";
   $("flash-hint").innerHTML = `<b>${ar.correct}/${AC.rounds} certos (${pct}%)</b> • tempo médio ${avg.toFixed(1)}s<br>` +
@@ -3669,9 +3692,7 @@ function renderParent() {
     const totC = Object.values(kp.mastery).reduce((s, m) => s + m.c, 0);
     const acc = totA ? Math.round((totC / totA) * 100) : 0;
     const fases = Object.values(kp.stars).filter(s => s > 0).length;
-    const status = kp.day.blockedPhone ? '<span class="bad">Celular bloqueado hoje</span>'
-      : kp.day.frozen ? '<span class="bad">Dia congelado</span>'
-      : '<span class="good">Liberado</span>';
+    const status = '<span class="good">Liberado</span>';
     const maxEvo = Math.max(10, ...days.map(k => evoValue(kp, k)));
     const bars = days.map(k => {
       const v = evoValue(kp, k);
@@ -3701,6 +3722,13 @@ function renderParent() {
         <span>Celular: <b>${phoneMinutes(kp)} min</b></span>
         <span>YouTube hoje: <b>${kp.day.goalMet ? `${Math.floor(Math.max(0, kp.day.ytLeft) / 60)} min restantes` : "meta não batida"}</b></span>
         <span>${status}</span>
+      </div>
+      <div class="redeem-row" style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <span>📱 Celular disponível: <b>${phoneMinutes(kp)} min</b> (já usados: ${kp.redeemedMin ?? 0} min)</span>
+        <input type="number" min="5" step="5" value="30" data-redeem-min="${kid.id}" style="width:5rem">
+        <button class="ghost-btn" data-redeem-kid="${kid.id}">Resgatar minutos</button>
+        <span class="muted" data-redeem-msg></span>
+        ${(kp.redemptions ?? []).length ? `<details><summary>Histórico de resgates</summary>${(kp.redemptions ?? []).slice(0, 8).map(x => `<div>${new Date(x.ts).toLocaleString("pt-BR")} — ${x.min} min</div>`).join("")}</details>` : ""}
       </div>
       <canvas class="kid-chart"></canvas>
       <div class="evo-row">Evolução (7 dias):<span class="evo-bars">${bars}</span></div>
@@ -3761,6 +3789,20 @@ function renderParent() {
         ev.stopPropagation();
         renderDash(kid.id);
         show("screen-dash");
+      };
+    }
+    const redeemBtn = card.querySelector<HTMLButtonElement>("button[data-redeem-kid]");
+    if (redeemBtn) {
+      redeemBtn.onclick = () => {
+        const inp = card.querySelector<HTMLInputElement>("input[data-redeem-min]")!;
+        const msg = card.querySelector<HTMLElement>("[data-redeem-msg]")!;
+        const min = Math.round(Number(inp.value) || 0);
+        const avail = phoneMinutes(kp);
+        if (min <= 0 || min > avail) { msg.textContent = `Digite de 1 a ${avail} minutos.`; return; }
+        kp.redeemedMin = (kp.redeemedMin ?? 0) + min;
+        kp.redemptions = [{ ts: Date.now(), min }, ...(kp.redemptions ?? [])].slice(0, 30);
+        saveKidProgress(kid.id, kp);
+        renderParent();
       };
     }
     const unlockChk = card.querySelector<HTMLInputElement>("input[data-unlock-kid]");
@@ -4005,7 +4047,6 @@ function stopFocusCam() {
 
 let facePresentTicks = 0;
 let FOCUS_DISTRACTIONS_COUNT = 0;
-let FOCUS_XP_BLOCKED = false;
 
 async function checkFaceAttention() {
   if (!FOCUS_CAM_ENABLED || (!L && !AR)) {

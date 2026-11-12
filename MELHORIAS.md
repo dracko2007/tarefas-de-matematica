@@ -215,26 +215,16 @@ Marcação das evidências: **[testado]** = reproduzido rodando o app; **[códig
 - **Falta (7º–12º ano, 8 combinações com 7–10 variações):** g8t3 N1, g9t2 N1/N2, g10t2 N1, g11t0 N1/N2,
   g11t1 N3, g12t1 N3. Sessão de 8 funciona; a de 12 ou 20 sai um pouco mais curta.
 
-### P1-6. Regras de XP, meta e tempo [código; itens marcados foram testados]
-- **Meta diária invertida:** `autoDailyGoalFor` (`app.ts:372-378`) = `tempoMédio × 50 × 10 / minutosDeFoco`.
-  Perfil novo de 7 anos recebe 1.190 XP/dia [testado], mais que duas fases perfeitas, e quem responde mais
-  devagar ganha meta maior. Refazer: sessão ideal (min) × questões por minuto realistas × 10 XP × ~0,8.
-- **XP sem limite:** treino de reforço, Treino Inteligente e Anzan pagam XP toda vez (`app.ts:1954`, `2730`);
-  repetir fase sem 3 estrelas paga de novo (`app.ts:1951`). Como 1.000 XP = 1 h de celular, dá para
-  "fabricar" tempo repetindo a tabuada do 1. Criar teto diário por fonte e retorno decrescente por tópico.
-- **Sem resgate:** `phoneMinutes` (`app.ts:369`) só cresce; os pais não têm como debitar minutos usados.
-  Adicionar "resgatar minutos" no painel, com histórico.
-- **Virada do dia:** `rolloverDay` só roda ao carregar (`app.ts:235`, `331`). Com o app aberto depois da
-  meia-noite, XP e meta continuam no dia anterior. Chamar em `save()` e em `visibilitychange`.
-- **Minutos estudados:** `Math.round` por sessão (`app.ts:1938`) zera sessões curtas. Acumular segundos.
-- **Reset ressuscita no modo servidor [testado]:** `resetProfile` (`app.ts:401-405`) envia progresso vazio sem
-  o cabeçalho `X-Allow-Reset: 1`; o servidor responde 409 (`server.js:354-363`, `1145`) e a sincronização
-  seguinte devolve o progresso antigo. Enviar o cabeçalho no reset.
-- **Estados mortos:** `blockedPhone`, `frozen` e `FOCUS_XP_BLOCKED` nunca viram `true`; remover os textos
-  "celular bloqueado" e "dia congelado" (`app.ts:654`, `998-999`, `3651-3652`). `app.ts:3720` diz "<70%",
-  mas o limiar é 75% (`app.ts:438`).
-- **Pausa:** `CONTINUOUS_STUDY_SEC` (`app.ts:1599-1611`) não zera após um tempo parado: quem volta horas
-  depois recebe a pausa obrigatória na primeira lição.
+### P1-6. Regras de XP, meta e tempo — FEITO
+- Meta diária = minutos da sessão ideal (pela idade) × 24 XP (criança de 7 anos: 430 XP, antes 1.190); não depende da velocidade.
+- Teto de 200 XP/dia para XP de treino (treino, Treino Inteligente, Anzan, conversa e refazer fase já conquistada);
+  a 1ª conquista de uma fase não tem teto; a tela de resultado avisa quando o teto é atingido.
+- Pais podem "Resgatar minutos" de celular no painel (com histórico); `phoneMinutes` desconta o resgatado.
+- Minutos estudados passam a sair do total em segundos (sessões curtas não zeram); dia vira à meia-noite com o app aberto;
+  reset de perfil no modo servidor envia `X-Allow-Reset`.
+- Removidos os estados mortos "celular bloqueado/dia congelado" e `FOCUS_XP_BLOCKED`; "<75%" no texto.
+- Pausa obrigatória zera depois de 15 min de descanso.
+- Pendente: retorno decrescente por tópico repetido (o teto diário já impede a "fabricação" de celular).
 
 ### P1-7. Telas [testado]
 - **Beco sem saída:** ao terminar a aula, o modal de preparação abre por cima; "⬅️ Voltar" deixa a criança
