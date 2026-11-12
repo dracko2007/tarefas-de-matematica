@@ -11,6 +11,7 @@ import { speechSegments, PAUSE_LONG_MS, PAUSE_SHORT_MS } from "./speech";
 import { TABUADA_DO } from "./subjects/tabuada";
 import { MATH_TOPICS } from "./subjects/matematica";
 import { generateTopicProblems } from "./core";
+import { mergeProgress, mergeRegistry } from "./merge";
 import { KANJI_G1, KANJI_G2 } from "./subjects/kanji_g12";
 import { KANJI_G3, KANJI_G4 } from "./subjects/kanji_g34";
 import { KANJI_G5, KANJI_G6 } from "./subjects/kanji_g56";
@@ -762,5 +763,41 @@ describe("Professor Virtual — enunciado da IA", () => {
   test("só <b> passa; script, imagens e atributos são removidos", () => {
     assert.equal(cleanAiHtml("Quanto é <b>2</b> + 3? <img src=x onerror=alert(1)><script>x()</script>"), "Quanto é <b>2</b> + 3? x()");
     assert.equal(cleanAiHtml("3 < 5 e 7 > 2"), "3 < 5 e 7 > 2");
+  });
+});
+
+describe("sincronização — fusão entre aparelhos", () => {
+  const base = { xp: 0, stars: {}, bestTime: {}, mastery: {}, history: {}, historyStats: {}, srs: {}, missed: [], day: { key: "2026-11-12", xpToday: 0 } };
+  test("estrelas, recordes e XP de dois aparelhos se somam sem perder nada", () => {
+    const a = { ...base, updatedAt: 100, xp: 300, stars: { f1: 3, f2: 1 }, bestTime: { f1: 50 }, history: { "2026-11-10": 80 } };
+    const b = { ...base, updatedAt: 200, xp: 450, stars: { f2: 2, f3: 1 }, bestTime: { f1: 40, f2: 70 }, history: { "2026-11-10": 60, "2026-11-11": 90 } };
+    const m = mergeProgress(a, b);
+    assert.deepEqual(m.stars, { f1: 3, f2: 2, f3: 1 });
+    assert.deepEqual(m.bestTime, { f1: 40, f2: 70 });
+    assert.deepEqual(m.history, { "2026-11-10": 80, "2026-11-11": 90 });
+    assert.equal(m.xp, 450);
+    assert.equal(m.updatedAt, 200);
+    assert.deepEqual(mergeProgress(b, a).stars, m.stars, "a ordem dos aparelhos não muda o resultado");
+  });
+  test("zerar o perfil de propósito não é desfeito pela nuvem", () => {
+    const old = { ...base, updatedAt: 100, xp: 900, stars: { f1: 3 } };
+    const reset = { ...base, updatedAt: 500, resetAt: 500 };
+    const m = mergeProgress(old, reset);
+    assert.equal(m.xp, 0);
+    assert.deepEqual(m.stars, {});
+    const after = { ...base, updatedAt: 800, xp: 20, stars: { f9: 1 } };
+    assert.deepEqual(mergeProgress(reset, after).stars, { f9: 1 }, "estudo depois do reset vale");
+  });
+  test("resgates de celular: o maior vale e o histórico é a união", () => {
+    const m = mergeProgress({ ...base, updatedAt: 1, redeemedMin: 30, redemptions: [{ ts: 1, min: 30 }] }, { ...base, updatedAt: 2, redeemedMin: 60, redemptions: [{ ts: 1, min: 30 }, { ts: 2, min: 30 }] });
+    assert.equal(m.redeemedMin, 60);
+    assert.equal(m.redemptions.length, 2);
+  });
+  test("perfis: união, sem trazer de volta o que foi excluído", () => {
+    const m = mergeRegistry(
+      { updatedAt: 10, profiles: [{ id: "a", name: "A" }, { id: "b", name: "B" }], goals: {} },
+      { updatedAt: 20, profiles: [{ id: "a", name: "A" }, { id: "c", name: "C" }], deleted: ["b"], goals: {} },
+    );
+    assert.deepEqual(m.profiles.map((p: { id: string }) => p.id).sort(), ["a", "c"]);
   });
 });

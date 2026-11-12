@@ -6,6 +6,8 @@ import {
 import { type Lesson, type Phase, type Problem, deferred, stripTags } from "./core";
 import { TABUADA_DO } from "./subjects/tabuada";
 import { apiFetch, BACKEND_ENABLED } from "./backend";
+import * as cloud from "./cloud";
+import { mergeProgress, mergeRegistry } from "./merge";
 import { SpeechRecognizer } from "./speechModule";
 import { PronunciationDetector } from "./pronunciationDetector";
 import {
@@ -36,6 +38,7 @@ export interface Progress {
   log: { tid: string; ok: 0 | 1; dt: number; ts: number; qid?: string; chosen?: string; first?: boolean }[]; // últimas respostas (tutor)
   srs: Record<string, { due: string; streak: number; lastReviewKey?: string }>; // revisão espaçada por tópico
   missed: { qid: string; tid: string; due: string }[]; // erros aguardando revisão entre sessões
+  resetAt?: number;   // quando o perfil foi zerado de propósito (a nuvem não ressuscita o que veio antes)
   updatedAt?: number; // carimbo de gravação — resolve conflitos ao sincronizar com o servidor
   tiers?: Record<string, number>;          // chave `${subj}_g${grade}` -> 1 | 2 | 3
   redeemedMin?: number;                    // minutos de celular já usados (resgatados pelos pais)
@@ -67,7 +70,7 @@ interface ProfAssessmentRecord {
 interface LegacyProfState { topicIndex?: number; difficulty?: number; streak?: number; level?: number; earnedCap?: number }
 export interface ProfileMeta { id: string; name: string; admin?: boolean; color: string; age?: number; birth?: string }
 interface YtVideo { id: string; label: string }
-interface Registry { profiles: ProfileMeta[]; activeId: string; pinHash?: string; recoveryHash?: string; goals?: Record<string, number>; autoGoals?: Record<string, boolean>; ytAllowed?: YtVideo[] }
+interface Registry { profiles: ProfileMeta[]; activeId: string; pinHash?: string; recoveryHash?: string; updatedAt?: number; deleted?: string[]; goals?: Record<string, number>; autoGoals?: Record<string, boolean>; ytAllowed?: YtVideo[] }
 // vídeos verificados (oEmbed) que vêm liberados de fábrica
 const YT_SEED: YtVideo[] = [
   { id: "MEmU-VGM62M", label: "🐰 Turma da Mônica — maratona" },
@@ -230,6 +233,7 @@ function loadProgress(id: string): Progress {
       base.redeemedMin = Number(saved.redeemedMin) || 0;
       base.redemptions = Array.isArray(saved.redemptions) ? saved.redemptions : [];
       base.updatedAt = Number(saved.updatedAt) || 0;
+      base.resetAt = Number(saved.resetAt) || undefined;
       if (saved.day && typeof saved.day === "object") base.day = saved.day as DayState;
       // Sem esta linha o bloco do Professor Virtual era descartado a cada
       // recarga: nível, teto conquistado e avaliações não sobreviviam.
@@ -316,6 +320,17 @@ function pushServerProgress(id: string, prog: Progress, allowReset = false) {
       body: JSON.stringify(prog),
     }).catch(() => { /* backend desligado: progresso continua seguro no localStorage */ });
   }, 1500);
+  cloudPushProgress(id, prog);
+}
+
+let cloudTimers: Record<string, number> = {};
+/** Nuvem (Firestore): gravação com intervalo maior, para não gastar cota a cada resposta. */
+function cloudPushProgress(id: string, prog: Progress) {
+  if (!cloud.familyCode()) return;
+  clearTimeout(cloudTimers[id]);
+  cloudTimers[id] = window.setTimeout(() => {
+    cloud.cloudPut("progress", id, JSON.stringify(prog), prog.updatedAt ?? Date.now()).catch(() => { /* sem rede: tenta na próxima gravação */ });
+  }, 4000);
 }
 async function pullServerProgress(id: string): Promise<Progress | null> {
   try {
@@ -350,6 +365,7 @@ function loadProgressWithSync(id: string): Progress {
   return local;
 }
 function saveActiveMeta() {
+  REG.updatedAt = Date.now();
   saveRegistry(REG);
   pushRegistryToServer();
 }
@@ -366,6 +382,7 @@ function pushRegistryToServer() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(REG),
     }).catch(() => { /* backend desligado: perfis continuam no localStorage */ });
+    if (cloud.familyCode()) cloud.cloudPut("registry", "main", JSON.stringify(REG), REG.updatedAt ?? Date.now()).catch(() => { /* sem rede */ });
   }, 1500);
 }
 
@@ -416,8 +433,11 @@ function addStudySeconds(sec: number) {
   P.historyStats[P.day.key] = { e: P.day.errorsToday, m: P.day.minutesToday };
 }
 function resetProfile(id: string) {
-  localStorage.removeItem(progKey(id));
-  pushServerProgress(id, emptyProgress(), true); // limpa no servidor tambem: evita ressuscitar pela sincronizacao
+  // Zerar é intencional: o carimbo resetAt impede que a nuvem/servidor devolvam o que veio antes.
+  const empty = emptyProgress();
+  empty.resetAt = empty.updatedAt = Date.now();
+  persistProgress(id, empty);
+  pushServerProgress(id, empty, true);
   if (id === ACTIVE.id) P = loadProgress(id);
 }
 
@@ -3268,6 +3288,92 @@ function adaptProfessorLevel(ok: boolean, seconds: number) {
   else if (res.note === "desceu") professorToast("📚 Vamos reforçar: dificuldade ajustada");
 }
 
+/* ---------------- NUVEM: mesmo progresso em qualquer aparelho ---------------- */
+let cloudMsg = "";
+let cloudBusy = false;
+/** Puxa da nuvem, funde com o que há aqui (nada se perde) e devolve o resultado para a nuvem. */
+async function cloudSyncAll(): Promise<void> {
+  if (!cloud.familyCode() || cloudBusy) return;
+  cloudBusy = true;
+  try {
+    const regDoc = await cloud.cloudGet("registry", "main");
+    if (regDoc) {
+      REG = mergeRegistry(REG, JSON.parse(regDoc.json));
+      ACTIVE = REG.profiles.find(p => p.id === REG.activeId) ?? REG.profiles[0];
+      REG.activeId = ACTIVE.id;
+      saveRegistry(REG);
+    }
+    await cloud.cloudPut("registry", "main", JSON.stringify(REG), REG.updatedAt ?? Date.now());
+    for (const kid of REG.profiles.filter(p => !p.admin)) {
+      const doc = await cloud.cloudGet("progress", kid.id);
+      const local = kid.id === ACTIVE.id ? P : loadProgress(kid.id);
+      const merged = doc ? mergeProgress(local, JSON.parse(doc.json)) : local;
+      persistProgress(kid.id, merged);
+      const fresh = loadProgress(kid.id); // normaliza (migrações, virada de dia)
+      if (kid.id === ACTIVE.id) P = fresh;
+      if (!doc || (merged.updatedAt ?? 0) > doc.updatedAt) await cloud.cloudPut("progress", kid.id, JSON.stringify(merged), merged.updatedAt ?? Date.now());
+    }
+    cloudMsg = `Sincronizado às ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+    if (!L && !AR) { hud(); fillProfileSelect(); if (currentScreen === "screen-home") renderHome(); }
+  } catch {
+    cloudMsg = "Sem conexão com a nuvem agora (o progresso continua salvo neste aparelho).";
+  } finally {
+    cloudBusy = false;
+    renderCloudPanel();
+  }
+}
+/** Entrar numa família existente: aparelho sem estudo adota os perfis da nuvem; com estudo, funde. */
+async function joinFamily(raw: string): Promise<string> {
+  const code = raw.trim().toLowerCase();
+  if (!cloud.validCode(code)) return "O código tem 32 letras/números (de 0 a 9 e a a f).";
+  cloud.setFamilyCode(code);
+  try {
+    const doc = await cloud.cloudGet("registry", "main");
+    if (!doc) { cloud.setFamilyCode(null); return "Código não encontrado. Confira com o aparelho que criou a família."; }
+    const remote = JSON.parse(doc.json) as Registry;
+    const noStudy = REG.profiles.filter(p => !p.admin).every(p => { const x = loadProgress(p.id); return x.xp === 0 && !Object.keys(x.stars).length; });
+    REG = noStudy ? remote : mergeRegistry(REG, remote);
+    ACTIVE = REG.profiles.find(p => p.id === REG.activeId) ?? REG.profiles[0];
+    REG.activeId = ACTIVE.id;
+    saveRegistry(REG);
+    P = loadProgress(ACTIVE.id);
+  } catch {
+    cloud.setFamilyCode(null);
+    return "Não consegui falar com a nuvem. Verifique a internet e tente de novo.";
+  }
+  await cloudSyncAll();
+  return "";
+}
+function renderCloudPanel() {
+  const box = document.getElementById("cloud-panel");
+  if (!box) return;
+  const code = cloud.familyCode();
+  box.innerHTML = "";
+  const line = (html: string) => { const p = document.createElement("p"); p.className = "muted"; p.innerHTML = html; box.appendChild(p); return p; };
+  const btn = (label: string, fn: () => void | Promise<void>, cls = "ghost-btn") => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = () => { void fn(); }; box.appendChild(b); return b; };
+  if (!code) {
+    line("Sem isto, cada aparelho começa do zero. Crie o código num aparelho e digite o mesmo código nos outros: perfis, estrelas, XP e histórico passam a ser os mesmos.");
+    btn("☁️ Criar código da família (este aparelho)", async () => {
+      cloud.setFamilyCode(cloud.newFamilyCode());
+      cloudMsg = "Enviando…"; renderCloudPanel();
+      await cloudSyncAll();
+    }, "big-btn alt");
+    const row = document.createElement("div"); row.className = "yt-input-row";
+    const inp = document.createElement("input"); inp.placeholder = "Já tenho um código (32 caracteres)"; inp.autocomplete = "off"; row.appendChild(inp);
+    const go = document.createElement("button"); go.className = "big-btn"; go.textContent = "Entrar"; row.appendChild(go);
+    box.appendChild(row);
+    const msg = line("");
+    go.onclick = async () => { msg.textContent = "Conectando…"; const err = await joinFamily(inp.value); if (err) msg.textContent = err; };
+    return;
+  }
+  line(`Código da família: <b style="user-select:all;font-family:monospace">${code}</b><br>Guarde com cuidado: quem tem o código vê e altera o progresso. Digite-o nos outros aparelhos (Painel Pai&amp;Mãe → Sincronização).`);
+  line(cloudMsg || "Pronto para sincronizar.");
+  btn("🔄 Sincronizar agora", () => cloudSyncAll());
+  btn("📋 Copiar código", async () => { try { await navigator.clipboard.writeText(code); cloudMsg = "Código copiado."; } catch { cloudMsg = "Não consegui copiar: selecione o código e copie."; } renderCloudPanel(); });
+  btn("⛔ Desligar neste aparelho", () => { cloud.setFamilyCode(null); cloudMsg = ""; renderCloudPanel(); }, "danger-btn");
+}
+window.setTimeout(() => { void cloudSyncAll(); }, 900);
+
 /* ---------------- PERFIS + PIN PAI&MÃE ---------------- */
 const PROFILE_COLORS = ["#2f9e44", "#e64980", "#f59f00", "#7048e8", "#1971c2", "#e8590c"];
 
@@ -3552,6 +3658,7 @@ function deleteProfile(id: string) {
   const pr = REG.profiles.find(p => p.id === id);
   if (!pr || pr.admin) return;
   REG.profiles = REG.profiles.filter(p => p.id !== id);
+  REG.deleted = [...new Set([...(REG.deleted ?? []), id])]; // a nuvem não traz o perfil de volta
   if (REG.goals) delete REG.goals[id];
   localStorage.removeItem(progKey(id));
   if (ACTIVE.id === id) {
@@ -3902,6 +4009,7 @@ function renderParent() {
   const parentDashBtn = $("btn-parent-dash");
   if (parentDashBtn) parentDashBtn.onclick = () => { renderDash(); show("screen-dash"); };
   renderYtAllowList();
+  renderCloudPanel();
 }
 
 /* lista de vídeos liberados: só o Pai&Mãe cadastra/remove */
@@ -3994,7 +4102,7 @@ window.addEventListener("beforeunload", (ev) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !L && !AR) { rolloverDay(P); hud(); }
+  if (!document.hidden && !L && !AR) { rolloverDay(P); hud(); void cloudSyncAll(); }
   if (document.hidden && (L || AR)) {
     $("q-feedback").textContent = "Volte para a página para continuar estudando.";
   }
