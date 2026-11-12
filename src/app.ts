@@ -8,7 +8,6 @@ import { TABUADA_DO } from "./subjects/tabuada";
 import { apiFetch, BACKEND_ENABLED } from "./backend";
 import { SpeechRecognizer } from "./speechModule";
 import { PronunciationDetector } from "./pronunciationDetector";
-import { showDashboard } from "./dashboard";
 import {
   fetchProfessorExercises, fetchProfessorStatus, composeQueue, toProblems, targetTimeSecFor,
   updateLevelAfterAnswer, computeNextLevel, tierOf, effectiveCap, earnedCapAfterSession,
@@ -292,6 +291,7 @@ function rolloverDay(p: Progress) {
 
 let P = loadProgressWithSync(ACTIVE.id);
 function save() {
+  rolloverDay(P); // app aberto depois da meia-noite: arquiva o dia anterior
   P.updatedAt = Date.now();
   persistProgress(ACTIVE.id, P);
   pushServerProgress(ACTIVE.id, P);
@@ -300,12 +300,12 @@ function save() {
 /* backup no servidor local (server.js): best-effort, nunca bloqueia o app se
    o backend estiver desligado. Resolve conflito por updatedAt mais recente. */
 let serverSyncTimer: number | undefined;
-function pushServerProgress(id: string, prog: Progress) {
+function pushServerProgress(id: string, prog: Progress, allowReset = false) {
   clearTimeout(serverSyncTimer);
   serverSyncTimer = window.setTimeout(() => {
     apiFetch(`/api/progress/${encodeURIComponent(id)}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: allowReset ? { "Content-Type": "application/json", "X-Allow-Reset": "1" } : { "Content-Type": "application/json" },
       body: JSON.stringify(prog),
     }).catch(() => { /* backend desligado: progresso continua seguro no localStorage */ });
   }, 1500);
@@ -400,7 +400,7 @@ function addXp(n: number) {
 function freezeDay() { /* intencionalmente não-destrutivo */ }
 function resetProfile(id: string) {
   localStorage.removeItem(progKey(id));
-  pushServerProgress(id, emptyProgress()); // limpa no servidor tambem: evita ressuscitar pela sincronizacao
+  pushServerProgress(id, emptyProgress(), true); // limpa no servidor tambem: evita ressuscitar pela sincronizacao
   if (id === ACTIVE.id) P = loadProgress(id);
 }
 
@@ -1372,6 +1372,7 @@ function startPhase(phase: Phase) {
     qCount: phase.qpp || phase.problems.length || 50,
     tier: phase.tier,
     onReview: topicLesson(phase.topicId) ? review : undefined,
+    onCancel: backToMap,
     onConfirm: () => {
       beginLesson({
         phase, practiceTopicId: null,
@@ -3680,7 +3681,7 @@ function renderParent() {
     const isAuto = REG.autoGoals?.[kid.id] !== false;
     const goalVal = dailyGoalFor(kid, kp);
     const weak = weakRowsFor(kp);
-    const weakHtml = !weak.length ? '<p class="muted">Sem alertas: nenhum tópico abaixo de 70%.</p>' :
+    const weakHtml = !weak.length ? '<p class="muted">Sem alertas: nenhum tópico abaixo de 75%.</p>' :
       weak.map(w => {
         const avgTxt = w.avg != null ? ` • média ${w.avg}s por resposta` : "";
         return `<div class="weak-item"><span>⚠️ ${topicName(w.tid)} — ${w.pct}%${avgTxt}</span></div>`;
@@ -3737,7 +3738,7 @@ function renderParent() {
         </div>
       </div>
 
-      <h4>Pontos de atenção (&lt;70% de acerto)</h4>
+      <h4>Pontos de atenção (&lt;75% de acerto)</h4>
       ${weakHtml}
       <div class="kid-actions" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
         <button class="big-btn alt kid-dash-btn" data-dash-kid="${kid.id}">📈 Ver Gráficos e Desempenho de ${kid.name}</button>
@@ -3760,13 +3761,6 @@ function renderParent() {
         ev.stopPropagation();
         renderDash(kid.id);
         show("screen-dash");
-        // Mostra dashboard analytics de performance
-        try {
-          const kpData = loadProgress(kid.id);
-          showDashboard(kpData);
-        } catch (e) {
-          console.warn("Dashboard unavailable:", e);
-        }
       };
     }
     const unlockChk = card.querySelector<HTMLInputElement>("input[data-unlock-kid]");
@@ -3923,6 +3917,7 @@ window.addEventListener("beforeunload", (ev) => {
   }
 });
 document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !L && !AR) { rolloverDay(P); hud(); }
   if (document.hidden && (L || AR)) {
     $("q-feedback").textContent = "Volte para a página para continuar estudando.";
   }

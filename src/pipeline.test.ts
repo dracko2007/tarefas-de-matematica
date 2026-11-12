@@ -354,8 +354,8 @@ describe("Professor Virtual — IA local", () => {
 
   test("toProblems: injeta a resposta correta em choices quando ausente, sem duplicar", () => {
     const exercises: ProfessorExercise[] = [
-      { prompt: "2 + 2 = ?", answer: "4", choices: ["3", "5", "6"], steps: ["some 2 e 2"] },
-      { prompt: "3 + 3 = ?", answer: "6", choices: ["6", "5", "7"], steps: ["some 3 e 3"] },
+      { prompt: "2 + 2 = ?", answer: "4", choices: ["3", "5", "6"], steps: ["some 2 e 2"], source: "banco" },
+      { prompt: "3 + 3 = ?", answer: "6", choices: ["6", "5", "7"], steps: ["some 3 e 3"], source: "banco" },
     ];
     const problems = toProblems(exercises, 1, "Adição", 1);
     assert.equal(problems.length, 2);
