@@ -14,10 +14,6 @@
 <meta name="apple-mobile-web-app-title" content="Shougakkou">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="styles.css">
-<style>
-  /* Desabilitar Tutor IA */
-  #tutor-panel, .tutor-panel { display: none !important; }
-</style>
 </head>
 <body>
 <header id="topbar">
@@ -547,27 +543,6 @@
 
 <canvas id="fx-canvas" style="position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999;"></canvas>
 <button id="btn-sound" class="sound-fab" title="Som liga/desliga" aria-label="Som liga/desliga" aria-pressed="true">🔊</button>
-<script src="app.js?v=20261002-pausas-v25"></script>
-<script>
-// Desabilitar Tutor IA (as perguntas, aulas e explicações são lidas em voz alta pelo app)
-(function() {
-  setTimeout(() => {
-    // ===== DESABILITAR TUTOR IA COMPLETAMENTE =====
-    // Remove o painel do Tutor IA do DOM
-    const tutorPanel = document.getElementById('tutor-panel');
-    if (tutorPanel) {
-      tutorPanel.style.display = 'none';
-      tutorPanel.remove();
-    }
-
-    // Impede que o Tutor IA seja chamado
-    window.Vn = () => {
-      console.log('🔕 Tutor IA desabilitado');
-    };
-
-    console.log('✅ Tutor IA desabilitado');
-  }, 500);
-})();
-</script>
+<script src="app.js"></script>
 </body>
 </html>

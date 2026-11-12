@@ -21,11 +21,6 @@ import {
   createEnglishDetector,
 } from "./pronunciationDetector";
 import {
-  getFallbackTutoring,
-  adaptDifficulty,
-  type StudentContext,
-} from "./aiTutor";
-import {
   CURRICULUM,
   stageOf,
 } from "./curriculum";
@@ -275,61 +270,6 @@ describe("Limpeza de cache TTS", () => {
 
     assert.ok(now - fileOld.mtimeMs > maxAgeMs, "arquivo antigo não identificado");
     assert.ok(now - fileNew.mtimeMs <= maxAgeMs, "arquivo novo marcado como antigo");
-  });
-});
-
-describe("IA Tutor — Personalização Adaptativa", () => {
-  test("adaptDifficulty: retorna dificuldade correta", () => {
-    assert.equal(adaptDifficulty(95), "hard", "score 95 não retornou 'hard'");
-    assert.equal(adaptDifficulty(70), "medium", "score 70 não retornou 'medium'");
-    assert.equal(adaptDifficulty(30), "easy", "score 30 não retornou 'easy'");
-  });
-
-  test("fallback tutoring: responde corretamente para acerto", () => {
-    // Direto no fallback: a versão antiga chamava /api/tutor e o resultado
-    // dependia de o servidor/IA estar no ar — teste não determinístico.
-    const ctx: StudentContext = {
-      name: "Maria",
-      subject: "math",
-      currentLevel: 3,
-      errorHistory: [],
-      learningStyle: "visual"
-    };
-
-    const result = getFallbackTutoring(ctx, "10 + 5 = ?", true);
-
-    assert.ok(result.explanation.includes("Parabéns") || result.explanation.includes("acertou"), "fallback não congratula acerto");
-    assert.ok(Array.isArray(result.hints) && result.hints.length >= 2, "fallback não retornou hints suficientes");
-    assert.equal(result.difficulty, "easy", "fallback não marcou acerto como 'easy'");
-  });
-
-  test("fallback tutoring: responde corretamente para erro", () => {
-    const ctx: StudentContext = {
-      name: "João",
-      subject: "math",
-      currentLevel: 2,
-      errorHistory: ["division"],
-      learningStyle: "kinesthetic"
-    };
-
-    const result = getFallbackTutoring(ctx, "12 ÷ 3 = ?", false);
-
-    assert.ok(result.explanation.includes("aprendizado"), "fallback não menciona aprendizado ao errar");
-    assert.ok(result.nextStep.includes("Tente novamente"), "fallback não oferece retry");
-  });
-
-  test("StudentContext: estrutura válida", () => {
-    const ctx: StudentContext = {
-      name: "Aluno",
-      subject: "english",
-      currentLevel: 1,
-      errorHistory: [],
-      learningStyle: "verbal"
-    };
-
-    assert.equal(ctx.name, "Aluno");
-    assert.equal(ctx.subject, "english");
-    assert.ok(["visual", "verbal", "kinesthetic"].includes(ctx.learningStyle));
   });
 });
 

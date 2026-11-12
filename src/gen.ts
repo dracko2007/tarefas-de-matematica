@@ -1,13 +1,14 @@
 // gen.ts — registro das matérias, montagem das fases (id da fase = id do tópico), voz (TTS) e analytics
-import { type GradeTopics, type Lesson, type Phase, type Problem, type TopicDef, generateTopicProblems } from "./core";
-import { speechSegments } from "./speech";
+import { type GradeTopics, type Lesson, type Phase, type Problem, type TopicDef, deferred, generateTopicProblems } from "./core";
+import { speechSegments, type SpeechSegment } from "./speech";
 import { MATH_TOPICS } from "./subjects/matematica";
 import { KOKU_TOPICS } from "./subjects/kokugo";
 import { PORT_TOPICS } from "./subjects/portugues";
 import { ENGL_TOPICS } from "./subjects/inglesCurso";
 import { PAVN_TOPICS } from "./subjects/pavn";
 
-export const API_BASE = "http://127.0.0.1:9000";
+import { API_BASE, BACKEND_ENABLED, apiFetch } from "./backend";
+export { API_BASE };
 let lastAudio: HTMLAudioElement | null = null;
 let speakToken = 0; // incrementado a cada speak(): invalida falas anteriores ainda em voo (evita sobreposição de áudio)
 
@@ -62,12 +63,10 @@ export function getTopProblems(limit = 10): Array<{ problemId: string; errorRate
     .slice(0, limit);
 }
 
-/** Voz do servidor (Google TTS via proxy local). Sem fallback: se o servidor/TTS
- *  não responder, a fala simplesmente não é reproduzida — nunca cai para a voz
- *  robótica do navegador (Web Speech API). O texto é limpo (sem emojis) e dividido
+/** Voz: servidor local (Google TTS via proxy) quando existe; senão a voz do aparelho. O texto é limpo (sem emojis) e dividido
  *  nas pontuações: cada trecho é um áudio e o player faz a pausa entre eles. */
 function delay(ms: number): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
+  const { promise, resolve } = deferred<void>();
   setTimeout(resolve, ms);
   return promise;
 }
@@ -79,7 +78,7 @@ async function fetchClip(text: string, lang: string): Promise<Blob | null> {
   if (cached) return cached;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(`${API_BASE}/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(text)}`);
+      const res = await apiFetch(`/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(text)}`);
       if (res.ok) {
         const blob = await res.blob();
         audioCache.set(cacheKey, blob);
@@ -97,7 +96,7 @@ function playClip(blob: Blob): Promise<void> {
   const url = URL.createObjectURL(blob);
   const audio = new Audio(url);
   lastAudio = audio;
-  const { promise, resolve } = Promise.withResolvers<void>();
+  const { promise, resolve } = deferred<void>();
   const finish = () => { URL.revokeObjectURL(url); resolve(); };
   audio.onended = finish;
   audio.onpause = finish;
@@ -106,19 +105,50 @@ function playClip(blob: Blob): Promise<void> {
   return promise;
 }
 
+
+/** Voz do aparelho (Web Speech API): é o que toca no site publicado, sem servidor local. */
+function pickVoice(lang: string): SpeechSynthesisVoice | undefined {
+  const voices = window.speechSynthesis.getVoices();
+  const want = lang.toLowerCase().replace("_", "-");
+  return voices.find((v) => v.lang.toLowerCase().replace("_", "-") === want)
+    ?? voices.find((v) => v.lang.toLowerCase().startsWith(want.split("-")[0]));
+}
+
+async function speakWithBrowser(segments: SpeechSegment[], lang: string, token: number): Promise<void> {
+  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+  if (!synth) return;
+  for (const seg of segments) {
+    if (token !== speakToken) return;
+    const { promise, resolve } = deferred<void>();
+    const u = new SpeechSynthesisUtterance(seg.text);
+    u.lang = lang;
+    const voice = pickVoice(lang);
+    if (voice) u.voice = voice;
+    u.rate = 0.9;
+    u.onend = () => resolve();
+    u.onerror = () => resolve();
+    synth.speak(u);
+    await promise;
+    if (token !== speakToken) return;
+    if (seg.pauseMs) await delay(seg.pauseMs);
+  }
+}
+
 export async function speak(text: string, lang = "en-US"): Promise<void> {
   const myToken = ++speakToken;
   if (lastAudio) { lastAudio.pause(); lastAudio = null; }
+  if (typeof window !== "undefined") window.speechSynthesis?.cancel();
 
   const segments = speechSegments(text);
   if (!segments.length) return;
+  if (!BACKEND_ENABLED) return speakWithBrowser(segments, lang, myToken);
   // baixa todos os trechos já (em paralelo) para não haver buraco entre um e outro
   const clips = segments.map((s) => fetchClip(s.text, lang));
 
   for (let i = 0; i < segments.length; i++) {
     const blob = await clips[i];
     if (myToken !== speakToken) return; // superada por fala mais nova
-    if (!blob) { console.debug("TTS indisponível — sem fallback, fala não reproduzida."); return; }
+    if (!blob) return speakWithBrowser(segments.slice(i), lang, myToken); // servidor sem TTS: usa a voz do aparelho
     await playClip(blob);
     if (myToken !== speakToken) return;
     if (segments[i].pauseMs) await delay(segments[i].pauseMs);

@@ -1283,47 +1283,6 @@ function handleRequest(req, res) {
     return;
   }
 
-  // ---- IA Tutor ---------------------------------------------------------
-  if (req.method === 'POST' && pathname === '/api/tutor') {
-    if (!originAllowedForWrite(req)) return sendJson(res, 403, { error: 'Origem não autorizada' });
-    return readBody(req, res, async (body) => {
-      try {
-        if (!GEMINI_API_KEY) {
-          return sendJson(res, 503, { error: 'GEMINI_API_KEY não configurada' });
-        }
-        let parsed;
-        try { parsed = JSON.parse(body); } catch (e) { return sendJson(res, 400, { error: 'JSON inválido' }); }
-        const prompt = String(parsed.prompt || '').slice(0, 2000);
-        const studentName = String(parsed.studentName || 'Aluno').slice(0, 100);
-        if (!prompt.trim()) return sendJson(res, 400, { error: 'prompt vazio' });
-
-        const payload = JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          systemInstruction: { parts: [{ text: `Você é um tutor personalizado para ${studentName}. Seja encorajador, conciso e adaptado ao estilo de aprendizado do aluno.` }] },
-          generationConfig: { maxOutputTokens: 500, temperature: 0.8 },
-        });
-
-        const apiRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: payload,
-        });
-
-        const data = await apiRes.json();
-        if (!apiRes.ok) {
-          console.error('Erro Gemini (tutor):', data?.error?.message || apiRes.status);
-          return sendJson(res, 502, { error: data?.error?.message || 'Erro ao consultar IA' });
-        }
-
-        const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') ?? '';
-        sendJson(res, 200, { text, response: text });
-      } catch (e) {
-        console.error('Erro /api/tutor:', e);
-        sendJson(res, 500, { error: e.message });
-      }
-    });
-  }
-
   // ---- Professor Virtual: entrega do cache, nunca espera a IA -----------
   if (req.method === 'POST' && pathname === '/api/professor/exercises') {
     if (!originAllowedForWrite(req)) return sendJson(res, 403, { error: 'Origem não autorizada' });

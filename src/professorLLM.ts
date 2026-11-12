@@ -11,7 +11,7 @@
 // AVALIAR — acurácia, tempo por questão contra a meta, o que domina e onde
 // falhou — e para a fábrica de exercícios da IA render durante a lição.
 
-import { API_BASE } from "./gen";
+import { apiFetch } from "./backend";
 import type { Problem } from "./core";
 import { generateBankExercises } from "./professorBank";
 import { maxLevelForAge, validateExercise } from "./professorRules.js";
@@ -89,7 +89,7 @@ async function getJson(url: string, init: RequestInit, timeoutMs: number): Promi
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
+    const res = await apiFetch(url, { ...init, signal: controller.signal });
     if (!res.ok) return null;
     const body: unknown = await res.json();
     return typeof body === "object" && body !== null ? (body as ProfessorWire) : null;
@@ -119,7 +119,7 @@ function asExercise(value: unknown): ProfessorExercise | null {
 /** POST /api/professor/exercises — nunca lança; `null` = servidor fora do ar. */
 export async function fetchProfessorExercises(ctx: ProfessorContext): Promise<ProfessorFetch | null> {
   const data = await getJson(
-    `${API_BASE}/api/professor/exercises`,
+    `/api/professor/exercises`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ctx) },
     EXERCISES_TIMEOUT_MS,
   );
@@ -149,7 +149,7 @@ export async function fetchProfessorStatus(
   level: number,
 ): Promise<ProfessorStatus | null> {
   const data = await getJson(
-    `${API_BASE}/api/professor/status?grade=${grade}&topicIndex=${topicIndex}&level=${level}`,
+    `/api/professor/status?grade=${grade}&topicIndex=${topicIndex}&level=${level}`,
     { method: "GET" },
     STATUS_TIMEOUT_MS,
   );

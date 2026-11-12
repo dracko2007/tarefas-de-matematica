@@ -333,3 +333,10 @@ export function generateTopicProblems(topic: TopicDef, seedKey: string, grade: n
   }
   return problems;
 }
+
+/** Promise com resolve exposto (Promise.withResolvers não existe em navegadores antigos). */
+export function deferred<T>(): { promise: Promise<T>; resolve: (v: T | PromiseLike<T>) => void } {
+  let resolve!: (v: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}

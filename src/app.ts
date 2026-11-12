@@ -1,13 +1,13 @@
 // app.ts — motor do jogo: fases, vidas, timer, avaliação, anzan, matérias, campeonato e tutor
 import {
-  buildPhases, topicName, topicLesson, migratePhaseKey, SUBJECTS, ensureProblems, speak, API_BASE,
+  buildPhases, topicName, topicLesson, migratePhaseKey, SUBJECTS, ensureProblems, speak,
   type SubjectId,
 } from "./gen";
-import { type Lesson, type Phase, type Problem, stripTags } from "./core";
+import { type Lesson, type Phase, type Problem, deferred, stripTags } from "./core";
 import { TABUADA_DO } from "./subjects/tabuada";
+import { apiFetch, BACKEND_ENABLED } from "./backend";
 import { SpeechRecognizer } from "./speechModule";
 import { PronunciationDetector } from "./pronunciationDetector";
-import { initTutorUI, showTutorForProblem } from "./tutorUI";
 import { showDashboard } from "./dashboard";
 import {
   fetchProfessorExercises, fetchProfessorStatus, composeQueue, toProblems, targetTimeSecFor,
@@ -127,7 +127,7 @@ function loadRegistry(): Registry {
 }
 function saveRegistry(reg: Registry) { try { localStorage.setItem(REG_KEY, JSON.stringify(reg)); } catch { /* noop */ } }
 function syncRegistryWithServer() {
-  fetch(`${API_BASE}/api/students`).then(res => res.ok ? res.json() : null).then(serverReg => {
+  apiFetch(`/api/students`).then(res => res.ok ? res.json() : null).then(serverReg => {
     if (!serverReg || !Array.isArray(serverReg.profiles)) return;
     const localById = new Map(REG.profiles.map(p => [p.id, p]));
     let updated = false;
@@ -303,7 +303,7 @@ let serverSyncTimer: number | undefined;
 function pushServerProgress(id: string, prog: Progress) {
   clearTimeout(serverSyncTimer);
   serverSyncTimer = window.setTimeout(() => {
-    fetch(`${API_BASE}/api/progress/${encodeURIComponent(id)}`, {
+    apiFetch(`/api/progress/${encodeURIComponent(id)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(prog),
@@ -312,7 +312,7 @@ function pushServerProgress(id: string, prog: Progress) {
 }
 async function pullServerProgress(id: string): Promise<Progress | null> {
   try {
-    const res = await fetch(`${API_BASE}/api/progress/${encodeURIComponent(id)}`);
+    const res = await apiFetch(`/api/progress/${encodeURIComponent(id)}`);
     if (!res.ok) return null;
     const data = await res.json();
     if (data && typeof data === "object" && !Array.isArray(data)) return data as Progress;
@@ -354,7 +354,7 @@ let registrySyncTimer: number | undefined;
 function pushRegistryToServer() {
   clearTimeout(registrySyncTimer);
   registrySyncTimer = window.setTimeout(() => {
-    fetch(`${API_BASE}/api/students`, {
+    apiFetch(`/api/students`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(REG),
@@ -961,7 +961,7 @@ function renderHome() {
   renderSubjectTabs();
   $("btn-anzan").hidden = CURRENT_SUBJ !== "math";
   $("btn-tabuada").hidden = CURRENT_SUBJ !== "math";
-  $("btn-converse").hidden = CURRENT_SUBJ !== "engl";
+  $("btn-converse").hidden = CURRENT_SUBJ !== "engl" || !BACKEND_ENABLED;
   const grid = $("grade-grid");
   grid.innerHTML = "";
   for (const g of [1, 2, 3, 4, 5, 6]) {
@@ -1819,22 +1819,6 @@ function answer(choice: string, btn: HTMLButtonElement) {
     adaptProfessorLevel(ok, dt);
   }
 
-  // Mostra tutor IA para explicação personalizada
-  if (ACTIVE) {
-    try {
-      showTutorForProblem(
-        ACTIVE.name,
-        L.phase?.subjectId ?? "math",
-        L.phase?.grade ?? 1,
-        q.problem || q.question || String(q.a) + (q.op ?? "+") + String(q.b ?? ""),
-        choice,
-        ok
-      );
-    } catch (e) {
-      console.warn("Tutor unavailable:", e);
-    }
-  }
-
   if (ok) {
     beep(880, 0.12, "sine", 0.18);
     fxCorrect(btn);
@@ -2188,7 +2172,7 @@ async function sendChatMessage() {
   CHAT.history.push({ role: "user", text });
   const loading = convoBubble("bot", "…");
   try {
-    const res = await fetch(`${API_BASE}/api/chat`, {
+    const res = await apiFetch(`/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ topic: CHAT.topic, history: historyBeforeThis, message: text }),
@@ -2809,7 +2793,7 @@ function prefetchProfessor(grade: number, level: number, topicIndex?: number) {
   const body: { grade: number; level: number; topicIndex?: number } = { grade, level };
   if (topicIndex !== undefined) body.topicIndex = topicIndex;
   try {
-    void fetch(`${API_BASE}/api/professor/prefetch`, {
+    void apiFetch(`/api/professor/prefetch`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -3447,7 +3431,7 @@ function hasBirth(pr: ProfileMeta): boolean {
 }
 /** Modal que pede a data antes do Professor começar; "pular" usa a idade típica da série. */
 function askBirthDate(grade: number): Promise<{ age: number; presumed: boolean }> {
-  const { promise, resolve } = Promise.withResolvers<{ age: number; presumed: boolean }>();
+  const { promise, resolve } = deferred<{ age: number; presumed: boolean }>();
   const modal = $("birth-gate-modal");
   const input = $<HTMLInputElement>("birth-gate-input");
   input.max = new Date().toISOString().slice(0, 10);
@@ -3921,7 +3905,7 @@ document.addEventListener("fullscreenchange", () => {
   }
 });
 /* ---------------- MODO FOCO COM CÂMERA (GAZE & FACE TRACKING) ---------------- */
-let FOCUS_CAM_ENABLED = localStorage.getItem("focus_cam_enabled") !== "0";
+let FOCUS_CAM_ENABLED = localStorage.getItem("focus_cam_enabled") === "1"; // desligada por padrão: só liga quem escolhe
 let FOCUS_CAM_STREAM: MediaStream | null = null;
 let focusCamLoopId: number | null = null;
 let noFaceConsecutiveTicks = 0;
@@ -4205,7 +4189,6 @@ if ("serviceWorker" in navigator) {
 }
 
 /* ---------------- boot ---------------- */
-initTutorUI(); // Inicializa painel do tutor IA
 $("btn-focus-cam-toggle").onclick = () => toggleFocusCam();
 updateFocusCamBtn();
 fillProfileSelect();

@@ -803,7 +803,7 @@ input[type="date"].age-input{width:160px;min-width:160px;font-family:inherit;fon
 
 .focus-overlay{
   position:fixed;top:0;left:0;width:100vw;height:100vh;
-  background:rgba(23,50,77,0.94);
+  background:rgba(23,50,77,0.55);pointer-events:none; /* aviso: nunca impede responder */
   z-index:9999;display:flex;align-items:center;justify-content:center;
   animation:fadeIn .25s ease;
 }
