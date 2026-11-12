@@ -11,8 +11,12 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Shougakkou">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="styles.css">
+<style>
+  /* Desabilitar Tutor IA */
+  #tutor-panel, .tutor-panel { display: none !important; }
+</style>
 </head>
 <body>
 <header id="topbar">
@@ -39,32 +43,73 @@
 <main>
   <!-- HOME -->
   <section id="screen-home" class="screen">
-    <h1>Estudos do Shougakkou</h1>
-    <div id="subject-tabs"></div>
-    <p class="subtitle">Escolha o seu ano escolar（学年）</p>
-    <div id="grade-grid"></div>
-    <div class="home-actions-grid">
-      <button id="btn-smart" class="action-tile" style="--t:#7048e8"><span class="at-icon">🧠</span><span class="at-label">Treino Inteligente</span></button>
-      <button id="btn-anzan" class="action-tile" style="--t:#1971c2"><span class="at-icon">🧮</span><span class="at-label">Anzan（暗算）</span></button>
-      <button id="btn-dash" class="action-tile" style="--t:#f76707"><span class="at-icon">📊</span><span class="at-label">Meu Desempenho</span></button>
-      <button id="btn-converse" class="action-tile" style="--t:#e64980"><span class="at-icon">💬</span><span class="at-label">Converse comigo</span></button>
-      <button id="btn-pwa-install" class="action-tile" style="--t:#2f9e44" hidden><span class="at-icon">📲</span><span class="at-label">Instalar no Aparelho</span></button>
-    </div>
-
-    <div class="reward-card">
-      <div class="reward-card-head"><span class="reward-icon">🎬</span><b>Recompensa de hoje</b></div>
-      <div id="home-youtube-choice" class="home-video-choice">
-        <label>Vídeo da recompensa
-          <select id="home-youtube-select"></select>
-        </label>
-        <span class="muted">Escolha antes de começar. Ele abrirá nesta página após a meta.</span>
+    <div class="home-hero">
+      <div class="home-hero-text">
+        <span class="hero-chip">🎒 Plataforma de Estudos</span>
+        <h1>Estudos Shougakkou</h1>
+        <p class="hero-desc">Pratique matemática, kanji e idiomas no seu próprio ritmo!</p>
       </div>
-      <button id="btn-youtube" class="big-btn reward-btn"></button>
-      <div id="home-prize-note" class="muted reward-note"></div>
     </div>
 
-    <p id="session-hint" class="muted" style="text-align:center;font-weight:700"></p>
-    <p id="bank-info" class="muted" style="text-align:center"></p>
+    <!-- SELETOR DE MATÉRIA -->
+    <div class="section-block">
+      <div class="section-label">📚 Matéria Selecionada:</div>
+      <div id="subject-tabs"></div>
+    </div>
+
+    <!-- TRILHA POR SÉRIE -->
+    <div class="section-block">
+      <div class="section-header-row">
+        <div>
+          <h2>Trilha por Série (1º ao 6º ano)</h2>
+          <p class="subtitle" style="text-align:left;margin-bottom:0">Escolha o seu ano escolar（学年）para acessar as lições e fases</p>
+        </div>
+      </div>
+      <div id="grade-grid"></div>
+    </div>
+
+    <!-- MODOS ESPECIAIS & DESAFIOS -->
+    <div class="section-block">
+      <div class="section-header-row">
+        <div>
+          <h2>⚡ Modos Especiais & Treinos</h2>
+          <p class="subtitle" style="text-align:left;margin-bottom:0">Atividades rápidas para agilidade mental, desafios e tirar dúvidas</p>
+        </div>
+      </div>
+      <div class="home-actions-grid">
+        <button id="btn-mario-world" class="action-tile" style="--t:#e52521" onclick="window.location.href='mario-world.html'"><span class="at-icon">🍄</span><span class="at-label">Mundo Mario</span><span class="at-desc">Aventura com contas e fases</span></button>
+        <button id="btn-smart" class="action-tile" style="--t:#7048e8"><span class="at-icon">🧠</span><span class="at-label">Treino Inteligente</span><span class="at-desc">Focado no que precisa reforçar</span></button>
+        <button id="btn-anzan" class="action-tile" style="--t:#1971c2"><span class="at-icon">🧮</span><span class="at-label">Anzan（暗算）</span><span class="at-desc">Cálculo mental cronometrado</span></button>
+        <button id="btn-tabuada" class="action-tile" style="--t:#e8590c"><span class="at-icon">✖️</span><span class="at-label">Tabuada（九九）</span><span class="at-desc">Veja, ouça e pratique do 1 ao 10</span></button>
+        <button id="btn-professor" class="action-tile" style="--t:#12b886"><span class="at-icon">🎓</span><span class="at-label">Professor Virtual</span><span class="at-desc">Explicações passo a passo</span></button>
+        <button id="btn-dash" class="action-tile" style="--t:#f76707"><span class="at-icon">📊</span><span class="at-label">Meu Desempenho</span><span class="at-desc">Gráficos, tempo e histórico</span></button>
+        <button id="btn-converse" class="action-tile" style="--t:#e64980"><span class="at-icon">💬</span><span class="at-label">Converse Comigo</span><span class="at-desc">Prática de conversação</span></button>
+        <button id="btn-pwa-install" class="action-tile" style="--t:#2f9e44" hidden><span class="at-icon">📲</span><span class="at-label">Instalar App</span><span class="at-desc">Acesso rápido offline</span></button>
+      </div>
+    </div>
+
+    <!-- RECOMPENSA DO DIA -->
+    <div class="section-block">
+      <div class="reward-card">
+        <div class="reward-card-head"><span class="reward-icon">🎁</span><b>Recompensa Diária de Celular</b></div>
+        <div id="home-prize-note" class="muted reward-note"></div>
+        <button id="btn-youtube" class="big-btn reward-btn"></button>
+        <details class="reward-settings-details">
+          <summary>⚙️ Escolher vídeo do YouTube</summary>
+          <div id="home-youtube-choice" class="home-video-choice" style="margin-top:10px">
+            <label>Vídeo da recompensa:
+              <select id="home-youtube-select"></select>
+            </label>
+            <span class="muted" style="display:block;margin-top:4px">O vídeo abrirá nesta página após você atingir a meta diária.</span>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="home-footer-info">
+      <p id="session-hint" class="session-hint-badge"></p>
+      <p id="bank-info" class="bank-info-badge"></p>
+    </div>
   </section>
 
   <!-- PIN PAI&MÃE -->
@@ -135,7 +180,59 @@
       <h2 id="map-title"></h2>
       <div id="map-tier-selector" class="tier-selector"></div>
     </div>
+    <div class="method-strip" aria-label="Como estudar cada tópico">
+      <span class="ms-step"><b>📖 Aula</b><small>aprenda com exemplos</small></span>
+      <span class="ms-arrow" aria-hidden="true">→</span>
+      <span class="ms-step"><b>✏️ Exercícios</b><small>errou? veja “Como resolver?”</small></span>
+      <span class="ms-arrow" aria-hidden="true">→</span>
+      <span class="ms-step"><b>⭐⭐⭐</b><small>sem erros = domínio</small></span>
+      <span class="ms-arrow" aria-hidden="true">→</span>
+      <span class="ms-step"><b>🔥 Próximo nível</b><small>todas as fases com 3 estrelas</small></span>
+      <span class="ms-arrow" aria-hidden="true">→</span>
+      <span class="ms-step"><b>🧠 Revisão</b><small>Treino Inteligente: 1, 2, 4, 7 e 15 dias</small></span>
+    </div>
     <div id="phase-list"></div>
+  </section>
+
+  <!-- AULA: ensina o tópico antes dos exercícios -->
+  <section id="screen-aula" class="screen" hidden>
+    <div class="aula-head">
+      <div id="aula-kicker" class="aula-kicker"></div>
+      <h2 id="aula-title"></h2>
+      <p id="aula-goal" class="aula-goal"></p>
+    </div>
+    <div id="aula-dots" class="aula-dots" aria-hidden="true"></div>
+    <article class="aula-card" aria-live="polite">
+      <h3 id="aula-card-title"></h3>
+      <div id="aula-card-text" class="aula-text"></div>
+      <div id="aula-card-html" class="aula-visual"></div>
+      <div id="aula-card-examples" class="aula-examples"></div>
+      <div id="aula-tip" class="aula-tip" hidden></div>
+    </article>
+    <div class="aula-nav">
+      <button id="aula-prev" class="ghost-btn">◀ Voltar</button>
+      <span id="aula-pos" class="muted"></span>
+      <button id="aula-listen" class="ghost-btn">🔊 Ouvir</button>
+      <button id="aula-next" class="big-btn">Próximo ▶</button>
+    </div>
+    <div class="home-row"><button id="aula-exit" class="ghost-btn">Sair da aula</button></div>
+  </section>
+
+  <!-- TABUADA: ver, ouvir, estudar a aula e praticar cada tabuada -->
+  <section id="screen-tabuada" class="screen" hidden>
+    <h2>✖️ Tabuada（九九）</h2>
+    <p class="muted">Escolha uma tabuada: veja a tabela, ouça, estude a aula e pratique.</p>
+    <div id="tab-picker" class="tab-picker"></div>
+    <div id="tab-panel" class="tab-panel"></div>
+    <div class="home-row">
+      <button id="tab-listen" class="ghost-btn">🔊 Ouvir a tabuada</button>
+      <button id="tab-aula" class="ghost-btn">📖 Aula</button>
+      <button id="tab-practice" class="big-btn">✏️ Praticar</button>
+    </div>
+    <h3>Tabela da multiplicação</h3>
+    <p class="muted">Toque num quadrinho para ouvir a conta. A linha da tabuada escolhida fica destacada.</p>
+    <div id="tab-grid" class="tab-grid"></div>
+    <div class="home-row"><button id="tab-back" class="ghost-btn">Voltar</button></div>
   </section>
 
   <!-- LESSON -->
@@ -162,6 +259,7 @@
         <button id="btn-howto" class="ghost-btn">Como resolver?</button>
       </div>
       <div id="mic-feedback" class="mic-feedback" hidden aria-live="polite"></div>
+      <div id="lesson-foot-note" class="lesson-foot-note" hidden></div>
     </div>
   </section>
 
@@ -291,6 +389,36 @@
     <div class="q-actions"><button id="btn-anzan-stop" class="ghost-btn">Encerrar</button></div>
   </section>
 
+  <!-- PROFESSOR VIRTUAL: ESCOLHA DE SÉRIE -->
+  <section id="screen-professor-grades" class="screen" hidden>
+    <h2>🎓 Professor Virtual — escolha a série</h2>
+    <div class="stage-head">Shougakkou（小学校）</div>
+    <div id="professor-grid-shougakkou" class="prof-grade-grid"></div>
+    <div class="stage-head">Chuugakkou（中学校）</div>
+    <div id="professor-grid-chuugakkou" class="prof-grade-grid"></div>
+    <div class="stage-head">Colegial（高校）</div>
+    <div id="professor-grid-colegial" class="prof-grade-grid"></div>
+    <div class="home-row"><button id="btn-professor-back-home" class="ghost-btn">Voltar</button></div>
+  </section>
+
+  <!-- PROFESSOR VIRTUAL: TÓPICOS DA SÉRIE -->
+  <section id="screen-professor-topics" class="screen" hidden>
+    <h2 id="professor-topics-title"></h2>
+    <div id="professor-session-size" class="prof-session-size"></div>
+    <div id="professor-topics-list"></div>
+    <div id="professor-history" hidden></div>
+    <div class="home-row"><button id="btn-professor-back-grades" class="ghost-btn">Voltar às séries</button></div>
+  </section>
+
+  <!-- PROFESSOR VIRTUAL: CARREGANDO EXERCÍCIOS -->
+  <section id="screen-professor-loading" class="screen" hidden>
+    <div class="professor-loading">
+      <div class="professor-spinner"></div>
+      <p id="professor-status" aria-live="polite">🧠 O Professor Virtual está preparando seus exercícios...</p>
+      <p class="muted" style="font-size:.85rem;margin:0">A lição começa em poucos segundos: a IA local vai entrando nos próximos lotes.</p>
+    </div>
+  </section>
+
   <!-- PROFILES -->
   <section id="screen-profiles" class="screen" hidden>
     <h2>Quem vai estudar?</h2>
@@ -387,7 +515,23 @@
 
     <div class="prestart-actions">
       <button id="btn-prestart-go" class="big-btn start-study-btn">🚀 INICIAR ESTUDO</button>
+      <button id="btn-prestart-aula" class="ghost-btn" hidden>📖 Rever a aula</button>
       <button id="btn-prestart-cancel" class="ghost-btn">⬅️ Voltar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: DATA DE NASCIMENTO (o Professor Virtual calibra a dificuldade pela idade real) -->
+<div id="birth-gate-modal" class="prestart-overlay" hidden>
+  <div class="prestart-card birth-gate-card">
+    <div class="prestart-badge">🎂 QUANTOS ANOS VOCÊ TEM?</div>
+    <h2 class="prestart-title">Qual é a sua data de nascimento?</h2>
+    <div class="prestart-subtitle">O Professor Virtual usa a sua idade para escolher exercícios do tamanho certo — nem fáceis demais, nem difíceis demais.</div>
+    <input id="birth-gate-input" type="date" class="birth-gate-input">
+    <p id="birth-gate-note" class="muted birth-gate-note"></p>
+    <div class="prestart-actions">
+      <button id="birth-gate-save" class="big-btn start-study-btn">Salvar e começar</button>
+      <button id="birth-gate-skip" class="ghost-btn">Pular por agora</button>
     </div>
   </div>
 </div>
@@ -402,6 +546,27 @@
 
 <canvas id="fx-canvas" style="position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999;"></canvas>
 <button id="btn-sound" class="sound-fab" title="Som liga/desliga" aria-label="Som liga/desliga" aria-pressed="true">🔊</button>
-<script src="app.js?v=20260901-polish-v22"></script>
+<script src="app.js?v=20261002-pausas-v25"></script>
+<script>
+// Desabilitar Tutor IA (as perguntas, aulas e explicações são lidas em voz alta pelo app)
+(function() {
+  setTimeout(() => {
+    // ===== DESABILITAR TUTOR IA COMPLETAMENTE =====
+    // Remove o painel do Tutor IA do DOM
+    const tutorPanel = document.getElementById('tutor-panel');
+    if (tutorPanel) {
+      tutorPanel.style.display = 'none';
+      tutorPanel.remove();
+    }
+
+    // Impede que o Tutor IA seja chamado
+    window.Vn = () => {
+      console.log('🔕 Tutor IA desabilitado');
+    };
+
+    console.log('✅ Tutor IA desabilitado');
+  }, 500);
+})();
+</script>
 </body>
 </html>

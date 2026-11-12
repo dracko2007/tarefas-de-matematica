@@ -1,30 +1,23 @@
 // app.ts — motor do jogo: fases, vidas, timer, avaliação, anzan, matérias, campeonato e tutor
 import {
-  buildPhases, topicName, SUBJECTS, ensureProblems, speak, API_BASE, onVoiceStatusChange,
-  type Phase, type Problem, type SubjectId,
+  buildPhases, topicName, topicLesson, migratePhaseKey, SUBJECTS, ensureProblems, speak, API_BASE,
+  type SubjectId,
 } from "./gen";
+import { type Lesson, type Phase, type Problem, stripTags } from "./core";
+import { TABUADA_DO } from "./subjects/tabuada";
 import { SpeechRecognizer } from "./speechModule";
 import { PronunciationDetector } from "./pronunciationDetector";
 import { initTutorUI, showTutorForProblem } from "./tutorUI";
 import { showDashboard } from "./dashboard";
-
-/* ---------------- aviso de voz em fallback ---------------- */
-let voiceFallbackToastShown = false;
-function showVoiceFallbackToast() {
-  if (voiceFallbackToastShown) return;
-  voiceFallbackToastShown = true;
-  const el = document.createElement("div");
-  el.className = "voice-fallback-toast";
-  el.textContent = "🔈 Voz online indisponível — usando a voz do sistema. Rode o servidor (iniciar_servidor) para a voz completa.";
-  document.body.appendChild(el);
-  setTimeout(() => {
-    el.classList.add("voice-fallback-toast-out");
-    setTimeout(() => el.remove(), 400);
-  }, 6000);
-}
-onVoiceStatusChange((status) => {
-  if (status === "fallback") showVoiceFallbackToast();
-});
+import {
+  fetchProfessorExercises, fetchProfessorStatus, composeQueue, toProblems, targetTimeSecFor,
+  updateLevelAfterAnswer, computeNextLevel, tierOf, effectiveCap, earnedCapAfterSession,
+  buildAssessment, gradeGate, gradeForAge, TOPICS_PER_GRADE, SESSION_SIZES, DEFAULT_SESSION_SIZE,
+  type ProfessorContext, type ProfessorFetch, type ProfessorStatus,
+  type AnswerLog, type Assessment
+} from "./professorLLM";
+import { maxLevelForAge, typicalAgeFor } from "./professorRules.js";
+import { CURRICULUM } from "./curriculum";
 
 /* ---------------- perfis e estado persistente ---------------- */
 interface DayState {
@@ -45,7 +38,30 @@ export interface Progress {
   updatedAt?: number; // carimbo de gravação — resolve conflitos ao sincronizar com o servidor
   tiers?: Record<string, number>;          // chave `${subj}_g${grade}` -> 1 | 2 | 3
   unlockAll?: boolean;                     // se true, desbloqueia todas as fases e níveis do mapa
+  aulas?: Record<string, number>;          // topicId -> quando a aula foi concluída (a 1ª fase do tópico abre pela aula)
+  professor?: {
+    grade: number;
+    states: Record<string, ProfTopicState>;
+    sessions: ProfSessionRecord[];
+    assessments: ProfAssessmentRecord[];
+    /** séries liberadas à mão no Painel Pai&Mãe, além das que o desempenho abriu */
+    unlockedGrades?: number[];
+  };
 }
+/** Nível contínuo [1,3] do Professor Virtual, por chave `${série}:${tópico}`.
+ *  `earnedCap` é o teto CONQUISTADO: a idade dá o ponto de partida, o desempenho
+ *  comprovado levanta o teto — e ele não some quando o app fecha. */
+export interface ProfTopicState { level: number; streak: number; earnedCap: number }
+interface ProfSessionRecord { grade: number; topicIndex: number; level: number; accuracyPct: number; avgTimeSec: number; ts: number }
+/** Uma avaliação de fim de sessão, guardada para o pai consultar depois. */
+interface ProfAssessmentRecord {
+  ts: number; grade: number; topicIndex: number; topic: string;
+  accuracyPct: number; avgTimeSec: number; targetSec: number;
+  verdict: Assessment["verdict"]; levelStart: number; levelEnd: number;
+  aiCount: number; bankCount: number;
+}
+/** Formato antigo (chave = série, dificuldade inteira): migrado ao carregar. */
+interface LegacyProfState { topicIndex?: number; difficulty?: number; streak?: number; level?: number; earnedCap?: number }
 export interface ProfileMeta { id: string; name: string; admin?: boolean; color: string; age?: number; birth?: string }
 interface YtVideo { id: string; label: string }
 interface Registry { profiles: ProfileMeta[]; activeId: string; pinHash?: string; goals?: Record<string, number>; autoGoals?: Record<string, boolean>; ytAllowed?: YtVideo[] }
@@ -110,9 +126,42 @@ function loadRegistry(): Registry {
   return reg;
 }
 function saveRegistry(reg: Registry) { try { localStorage.setItem(REG_KEY, JSON.stringify(reg)); } catch { /* noop */ } }
+function syncRegistryWithServer() {
+  fetch(`${API_BASE}/api/students`).then(res => res.ok ? res.json() : null).then(serverReg => {
+    if (!serverReg || !Array.isArray(serverReg.profiles)) return;
+    const localById = new Map(REG.profiles.map(p => [p.id, p]));
+    let updated = false;
+    for (const sp of serverReg.profiles) {
+      const local = localById.get(sp.id);
+      if (!local) {
+        REG.profiles.push(sp);
+        updated = true;
+        continue;
+      }
+      // Navegador com dados limpos: recupera a data de nascimento do servidor
+      // em vez de voltar a chutar a idade do aluno.
+      if (!local.birth && typeof sp.birth === "string" && sp.birth) {
+        local.birth = sp.birth;
+        updated = true;
+      }
+    }
+    if (serverReg.goals && typeof serverReg.goals === "object") {
+      Object.assign(REG.goals ??= {}, serverReg.goals);
+      updated = true;
+    }
+    if (serverReg.autoGoals && typeof serverReg.autoGoals === "object") {
+      Object.assign(REG.autoGoals ??= {}, serverReg.autoGoals);
+      updated = true;
+    }
+    if (updated) {
+      saveRegistry(REG);
+    }
+  }).catch(() => { /* servidor offline */ });
+}
 
 let REG = loadRegistry();
 let ACTIVE = REG.profiles.find(p => p.id === REG.activeId) ?? REG.profiles[0];
+if (typeof window !== "undefined") window.setTimeout(syncRegistryWithServer, 500);
 
 function freshDay(): DayState {
   return { key: todayKey(), xpToday: 0, frozen: false, blockedPhone: false, errorsToday: 0, minutesToday: 0, goalMet: false, ytLeft: 0 };
@@ -124,7 +173,38 @@ function normalizeDay(d: Partial<DayState> | undefined): DayState {
   };
 }
 function emptyProgress(): Progress {
-  return { xp: 0, stars: {}, bestTime: {}, mastery: {}, day: freshDay(), history: {}, historyStats: {}, log: [], srs: {}, missed: [], tiers: {}, unlockAll: false };
+  return { xp: 0, stars: {}, bestTime: {}, mastery: {}, day: freshDay(), history: {}, historyStats: {}, log: [], srs: {}, missed: [], tiers: {}, unlockAll: false, aulas: {} };
+}
+/** O bloco do Professor Virtual vem do disco: o formato antigo pode não ter
+ *  `assessments` (avaliações) nem `earnedCap` — este último é migrado por
+ *  tópico em `getProfState`. */
+function normalizeProfessor(saved: Progress["professor"]): NonNullable<Progress["professor"]> {
+  const out: NonNullable<Progress["professor"]> = { grade: 1, states: {}, sessions: [], assessments: [], unlockedGrades: [] };
+  if (!saved || typeof saved !== "object") return out;
+  out.grade = Number(saved.grade) || 1;
+  if (saved.states && typeof saved.states === "object") out.states = saved.states;
+  if (Array.isArray(saved.sessions)) out.sessions = saved.sessions;
+  if (Array.isArray(saved.assessments)) out.assessments = saved.assessments;
+  if (Array.isArray(saved.unlockedGrades)) {
+    out.unlockedGrades = saved.unlockedGrades.map(Number).filter(g => g >= 1 && g <= 12);
+  }
+  return out;
+}
+/** Estrelas e recordes gravados com o id posicional antigo de fase passam
+ *  para o id estável (o id do tópico); se os dois existirem, vale o melhor. */
+function migratePhaseRecords(p: Progress) {
+  const stars: Record<string, number> = {};
+  for (const [k, v] of Object.entries(p.stars)) {
+    const id = migratePhaseKey(k);
+    stars[id] = Math.max(stars[id] ?? 0, v);
+  }
+  const best: Record<string, number> = {};
+  for (const [k, v] of Object.entries(p.bestTime)) {
+    const id = migratePhaseKey(k);
+    best[id] = Math.min(best[id] ?? Infinity, v);
+  }
+  p.stars = stars;
+  p.bestTime = best;
 }
 function loadProgress(id: string): Progress {
   const base = emptyProgress();
@@ -145,6 +225,11 @@ function loadProgress(id: string): Progress {
       base.unlockAll = !!saved.unlockAll;
       base.updatedAt = Number(saved.updatedAt) || 0;
       if (saved.day && typeof saved.day === "object") base.day = saved.day as DayState;
+      // Sem esta linha o bloco do Professor Virtual era descartado a cada
+      // recarga: nível, teto conquistado e avaliações não sobreviviam.
+      base.professor = normalizeProfessor(saved.professor);
+      base.aulas = (saved.aulas && typeof saved.aulas === "object") ? saved.aulas : {};
+      migratePhaseRecords(base);
     }
   } catch { /* progresso corrompido: comeca do zero em vez de tela em branco */ }
   rolloverDay(base);
@@ -241,7 +326,8 @@ function reconcileWithServer(id: string) {
     const serverUpdated = Number(server.updatedAt) || 0;
     if (serverUpdated <= localUpdated) return;
     // Servidor tem versão mais nova (ex.: trocou de aparelho) — adota e persiste local.
-    const merged: Progress = { ...emptyProgress(), ...server };
+    const merged: Progress = { ...emptyProgress(), ...server, professor: normalizeProfessor(server.professor) };
+    migratePhaseRecords(merged);
     rolloverDay(merged);
     persistProgress(id, merged);
     if (ACTIVE.id === id) {
@@ -256,7 +342,25 @@ function loadProgressWithSync(id: string): Progress {
   reconcileWithServer(id);
   return local;
 }
-function saveActiveMeta() { saveRegistry(REG); }
+function saveActiveMeta() {
+  saveRegistry(REG);
+  pushRegistryToServer();
+}
+
+/* A data de nascimento calibra a dificuldade do Professor Virtual: se ela só
+   existir no localStorage, limpar os dados do navegador apaga a calibragem.
+   Best-effort e com debounce, igual ao backup de progresso. */
+let registrySyncTimer: number | undefined;
+function pushRegistryToServer() {
+  clearTimeout(registrySyncTimer);
+  registrySyncTimer = window.setTimeout(() => {
+    fetch(`${API_BASE}/api/students`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(REG),
+    }).catch(() => { /* backend desligado: perfis continuam no localStorage */ });
+  }, 1500);
+}
 
 /* regras de XP/prêmio/meta */
 const XP_PER_HOUR = 1000; // 1000 XP = 1 hora de celular
@@ -353,7 +457,7 @@ function clearMistake(qid: string) {
   if (P.missed?.length) P.missed = P.missed.filter(m => m.qid !== qid);
 }
 function findProblemById(qid: string): Problem | null {
-  const subjects: SubjectId[] = ["math", "koku", "port", "engl"];
+  const subjects: SubjectId[] = SUBJECTS.map(s => s.id);
   for (const s of subjects) {
     for (const t of [1, 2, 3]) {
       for (const ph of buildPhases(s, t)) {
@@ -602,6 +706,9 @@ $("btn-home").onclick = () => { cleanupAll(); renderHome(); show("screen-home");
 $("btn-dash").onclick = () => { renderDash(); show("screen-dash"); };
 $("btn-anzan").onclick = () => { renderAnzanCfg(); show("screen-anzan-cfg"); };
 $("btn-converse").onclick = () => startConverse();
+$("btn-professor").onclick = () => { renderProfessorGrades(); show("screen-professor-grades"); };
+$("btn-professor-back-home").onclick = () => { renderHome(); show("screen-home"); };
+$("btn-professor-back-grades").onclick = () => { renderProfessorGrades(); show("screen-professor-grades"); };
 
 function cleanupAll() {
   stopTimerHud(); heartsHud(-1);
@@ -609,12 +716,14 @@ function cleanupAll() {
   stopGamma();
   stopFocusCam();
   stopYtTimer();
+  stopProfessorRefill();
   if (countdownTimeoutHandle !== null) { clearTimeout(countdownTimeoutHandle); countdownTimeoutHandle = null; }
   for (const id of ["overlay", "prestart-modal", "countdown-overlay", "focus-cam-overlay"]) {
     const el = document.getElementById(id);
     if (el) (el as HTMLElement).hidden = true;
   }
   exOnClose = null;
+  AULA = null;
   L = null;
 }
 
@@ -851,6 +960,7 @@ function renderHome() {
   fillProfileSelect();
   renderSubjectTabs();
   $("btn-anzan").hidden = CURRENT_SUBJ !== "math";
+  $("btn-tabuada").hidden = CURRENT_SUBJ !== "math";
   $("btn-converse").hidden = CURRENT_SUBJ !== "engl";
   const grid = $("grade-grid");
   grid.innerHTML = "";
@@ -868,8 +978,8 @@ function renderHome() {
       <div class="gc-top">
         <div class="gc-badge">${g}</div>
         <div>
-          <h3>${g}º ano</h3>
-          <div class="jp">${g}ねんせい</div>
+          <h3>${CURRENT_SUBJ === "pavn" ? `Módulo ${g}` : `${g}º ano`}</h3>
+          <div class="jp">${CURRENT_SUBJ === "pavn" ? ({ 1: "Termos da Oração", 2: "SE e Vozes Verbais", 3: "Orações Subordinadas", 4: "Concordância e Conjunções", 5: "Regência, Crase e Pontuação", 6: "Ortografia, Figuras e Texto" } as Record<number, string>)[g] ?? "" : `${g}ねんせい`}</div>
         </div>
         <span class="tier-pill tier-${curTier}">${tierLabel}</span>
       </div>
@@ -892,7 +1002,8 @@ function renderHome() {
 }
 /* ---------------- MAPA DE FASES ---------------- */
 function unlocked(phase: Phase, allGradePhases: Phase[]): boolean {
-  if (phase.index === 1) return true;
+  // Fase já conquistada nunca tranca, e o "desbloquear tudo" do Pai&Mãe abre todas.
+  if (phase.index === 1 || P.unlockAll || (P.stars[phase.id] ?? 0) > 0) return true;
   const prev = allGradePhases.find(p => p.index === phase.index - 1);
   return !!prev && (P.stars[prev.id] ?? 0) > 0;
 }
@@ -900,7 +1011,8 @@ function renderMap(grade: number, chosenTier?: number) {
   const maxTier = getGradeTier(CURRENT_SUBJ, grade);
   CURRENT_MAP_TIER = chosenTier ? Math.min(maxTier, chosenTier) : maxTier;
   const tierName = CURRENT_MAP_TIER === 3 ? "Nível 3: Mestre 👑" : CURRENT_MAP_TIER === 2 ? "Nível 2: Desafio 🔥" : "Nível 1: Fundamentos ⭐";
-  $("map-title").innerHTML = `${grade}º ano（${grade}ねん）— ${tierName}`;
+  const pavnSub = ({ 1: "Termos da Oração", 2: "SE e Vozes Verbais", 3: "Orações Subordinadas", 4: "Concordância e Conjunções", 5: "Regência, Crase e Pontuação", 6: "Ortografia, Figuras e Texto" } as Record<number, string>)[grade];
+  $("map-title").innerHTML = CURRENT_SUBJ === "pavn" ? `Módulo ${grade} (${pavnSub}) — ${tierName}` : `${grade}º ano（${grade}ねん）— ${tierName}`;
   
   // Renderiza o seletor de nível
   const tierBox = $("map-tier-selector");
@@ -924,12 +1036,25 @@ function renderMap(grade: number, chosenTier?: number) {
   let phaseIdx = 0;
   for (const ph of gradePhases) {
     ensureProblems(ph); // materializa o banco: mostra o total real de questões, não o alvo
+    const open = unlocked(ph, gradePhases);
     if (ph.topicId !== lastTopic) {
       lastTopic = ph.topicId;
-      list.insertAdjacentHTML("beforeend", `<div class="stage-head">${topicName(ph.topicId)}</div>`);
+      const head = document.createElement("div");
+      head.className = "stage-head";
+      head.innerHTML = `<span>${topicName(ph.topicId)}</span>`;
+      const seen = !!P.aulas?.[ph.topicId];
+      const aulaBtn = document.createElement("button");
+      aulaBtn.className = "aula-chip" + (seen ? " seen" : "");
+      aulaBtn.textContent = seen ? "📖 Rever aula" : "📖 Aula";
+      // Aula de fase trancada pode ser vista, mas não abre os exercícios.
+      aulaBtn.onclick = () => openAula(ph.topicId, aulaKicker(grade), {
+        onStart: open ? () => startPhase(ph) : undefined,
+        onExit: () => { renderMap(grade, CURRENT_MAP_TIER); show("screen-map"); },
+      });
+      head.appendChild(aulaBtn);
+      list.appendChild(head);
     }
     const stars = P.stars[ph.id] ?? 0;
-    const open = unlocked(ph, gradePhases);
     const row = document.createElement("button");
     row.className = "phase-row" + (stars ? " done" : "") + (open ? "" : " locked");
     row.disabled = !open;
@@ -962,6 +1087,21 @@ interface LessonState {
   startWall: number;
   plannedTotal: number;    // total fixo de questões planejadas (não muda com retentativas)
   failedOnce: Set<string>; // ids já errados nesta lição (evita contar reacerto como acerto de 1ª)
+  // Professor Virtual: preenchidos só em `__professor:` — regulam a dificuldade
+  // dentro da própria sessão (acertou rápido → sobe um pouco, nunca ao extremo)
+  // e alimentam a avaliação de fim de sessão.
+  profLevel?: number;
+  profSessionStartLevel?: number;
+  /** Teto efetivo da sessão: idade OU teto conquistado, o que for maior. */
+  profCap?: number;
+  /** Teto conquistado que valia no começo da sessão. */
+  profEarnedCap?: number;
+  profGrade?: number;
+  profTopicIndex?: number;
+  profTopic?: string;
+  profAge?: number;
+  /** Uma linha por resposta: é disto que sai a avaliação do fim da sessão. */
+  profAnswers?: AnswerLog[];
 }
 let L: LessonState | null = null;
 
@@ -970,6 +1110,9 @@ function beginLesson(l: Omit<LessonState, "startWall" | "plannedTotal" | "failed
   FOCUS_DISTRACTIONS_COUNT = 0;
   FOCUS_XP_BLOCKED = false;
   startGamma();
+  const foot = $("lesson-foot-note");
+  foot.hidden = true;
+  foot.textContent = "";
   requestFocusMode();
   startFocusCam();
   show("screen-lesson");
@@ -982,6 +1125,8 @@ interface PreStartConfig {
   tier: number;
   onConfirm: () => void;
   onCancel?: () => void;
+  /** se presente, mostra o botão "Rever a aula" */
+  onReview?: () => void;
 }
 
 let countdownTimeoutHandle: number | null = null;
@@ -1078,6 +1223,13 @@ function openPreStartModal(cfg: PreStartConfig) {
     });
   };
 
+  const btnAula = $("btn-prestart-aula") as HTMLButtonElement;
+  btnAula.hidden = !cfg.onReview;
+  btnAula.onclick = () => {
+    modal.hidden = true;
+    cfg.onReview?.();
+  };
+
   const btnCancel = $("btn-prestart-cancel");
   btnCancel.onclick = () => {
     modal.hidden = true;
@@ -1085,13 +1237,138 @@ function openPreStartModal(cfg: PreStartConfig) {
   };
 }
 
+/* ---------------- AULA: ensinar antes de exercitar ---------------- */
+interface AulaState { topicId: string; lesson: Lesson; idx: number; onStart: (() => void) | null; onExit: () => void }
+let AULA: AulaState | null = null;
+
+function aulaKicker(grade: number): string {
+  const subj = SUBJECTS.find(s => s.id === CURRENT_SUBJ);
+  return `📖 Aula • ${subj ? `${subj.icon} ${subj.label}` : "Estudos"} • ${grade}º ano`;
+}
+
+/** Abre a aula do tópico; `onStart` vira o botão "Começar exercícios" do último cartão. */
+function openAula(topicId: string, kicker: string, opts: { onStart?: () => void; onExit: () => void }) {
+  const lesson = topicLesson(topicId);
+  if (!lesson) { (opts.onStart ?? opts.onExit)(); return; }
+  AULA = { topicId, lesson, idx: 0, onStart: opts.onStart ?? null, onExit: opts.onExit };
+  $("aula-kicker").textContent = kicker;
+  $("aula-title").textContent = topicName(topicId);
+  $("aula-goal").textContent = `🎯 ${lesson.goal}`;
+  show("screen-aula");
+  renderAulaCard();
+}
+
+function speakAulaCard() {
+  if (!AULA) return;
+  const card = AULA.lesson.cards[AULA.idx];
+  speak(stripTags(`${card.title}. ${card.text}`), "pt-BR");
+}
+
+function renderAulaCard() {
+  if (!AULA) return;
+  const { lesson, idx } = AULA;
+  const card = lesson.cards[idx];
+  const last = idx === lesson.cards.length - 1;
+  $("aula-card-title").textContent = card.title;
+  $("aula-card-text").innerHTML = card.text;
+  const visual = $("aula-card-html");
+  visual.innerHTML = card.html ?? "";
+  visual.hidden = !card.html;
+  const examples = $("aula-card-examples");
+  examples.innerHTML = "";
+  examples.hidden = !card.examples?.length;
+  for (const ex of card.examples ?? []) {
+    const b = document.createElement("button");
+    b.className = "aula-example";
+    b.innerHTML = `<span class="aula-ex-show">${ex.show}</span>${ex.note ? `<span class="aula-ex-note">${ex.note}</span>` : ""}<span class="aula-ex-audio">🔊 ouvir</span>`;
+    b.onclick = () => speak(ex.say ?? stripTags(ex.show), ex.lang ?? "pt-BR");
+    examples.appendChild(b);
+  }
+  const tip = $("aula-tip");
+  tip.hidden = !(last && lesson.tip);
+  tip.innerHTML = last && lesson.tip ? `💡 <b>Dica do professor:</b> ${lesson.tip}` : "";
+  $("aula-dots").innerHTML = lesson.cards.map((_, i) => `<span class="aula-dot${i === idx ? " on" : i < idx ? " done" : ""}"></span>`).join("");
+  $("aula-pos").textContent = `${idx + 1}/${lesson.cards.length}`;
+  ($("aula-prev") as HTMLButtonElement).disabled = idx === 0;
+  $("aula-next").textContent = !last ? "Próximo ▶" : AULA.onStart ? "✏️ Começar exercícios" : "✔ Terminei a aula";
+  speakAulaCard();
+}
+
+$("aula-prev").onclick = () => { if (AULA && AULA.idx > 0) { AULA.idx--; renderAulaCard(); } };
+$("aula-listen").onclick = () => speakAulaCard();
+$("aula-next").onclick = () => {
+  if (!AULA) return;
+  if (AULA.idx < AULA.lesson.cards.length - 1) { AULA.idx++; renderAulaCard(); return; }
+  P.aulas ??= {};
+  P.aulas[AULA.topicId] ??= Date.now();
+  save();
+  const next = AULA.onStart ?? AULA.onExit;
+  AULA = null;
+  next();
+};
+$("aula-exit").onclick = () => {
+  const exit = AULA?.onExit;
+  AULA = null;
+  exit?.();
+};
+
+/* ---------------- TABUADA: ver, ouvir, estudar a aula e praticar ---------------- */
+let TAB_N = 2;
+const TAB_FACTORS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+function renderTabuada() {
+  const picker = $("tab-picker");
+  picker.innerHTML = "";
+  for (const n of TAB_FACTORS) {
+    const b = document.createElement("button");
+    b.className = "tab-pick" + (n === TAB_N ? " on" : "");
+    b.textContent = `do ${n}`;
+    b.onclick = () => { TAB_N = n; renderTabuada(); };
+    picker.appendChild(b);
+  }
+  const panel = $("tab-panel");
+  panel.innerHTML = `<h3 style="margin:0 0 10px">Tabuada do ${TAB_N}</h3><div class="tab-facts">${TAB_FACTORS.map(k => `<button class="tab-fact" data-k="${k}">${TAB_N} × ${k} = <b>${TAB_N * k}</b></button>`).join("")}</div>`;
+  for (const b of panel.querySelectorAll<HTMLButtonElement>(".tab-fact")) {
+    const k = Number(b.dataset.k);
+    b.onclick = () => speak(`${TAB_N} vezes ${k} é igual a ${TAB_N * k}`, "pt-BR");
+  }
+  // tabela pitagórica: a linha da tabuada escolhida e os quadrados destacados
+  const head = `<tr><th>×</th>${TAB_FACTORS.map(c => `<th>${c}</th>`).join("")}</tr>`;
+  const rows = TAB_FACTORS.map(r => `<tr><th>${r}</th>${TAB_FACTORS.map(c =>
+    `<td class="${r === TAB_N ? "row-on" : ""}${r === c ? " sq" : ""}" data-r="${r}" data-c="${c}">${r * c}</td>`).join("")}</tr>`).join("");
+  const grid = $("tab-grid");
+  grid.innerHTML = `<table>${head}${rows}</table>`;
+  for (const td of grid.querySelectorAll<HTMLElement>("td")) {
+    const r = Number(td.dataset.r), c = Number(td.dataset.c);
+    td.onclick = () => speak(`${r} vezes ${c} é igual a ${r * c}`, "pt-BR");
+  }
+}
+$("btn-tabuada").onclick = () => { renderTabuada(); show("screen-tabuada"); };
+$("tab-back").onclick = () => { renderHome(); show("screen-home"); };
+$("tab-listen").onclick = () => speak(`Tabuada do ${TAB_N}. ${TAB_FACTORS.map(k => `${TAB_N} vezes ${k}, ${TAB_N * k}.`).join(" ")}`, "pt-BR");
+$("tab-aula").onclick = () => openAula(TABUADA_DO[TAB_N].id, "📖 Aula • ✖️ Tabuada", {
+  onStart: () => startPractice(TABUADA_DO[TAB_N].id),
+  onExit: () => { renderTabuada(); show("screen-tabuada"); },
+});
+$("tab-practice").onclick = () => startPractice(TABUADA_DO[TAB_N].id);
+
 function startPhase(phase: Phase) {
   const subjName = SUBJECTS.find(s => s.id === CURRENT_SUBJ)?.label ?? "Estudos";
+  const backToMap = () => { renderMap(phase.grade, phase.tier); show("screen-map"); };
+  const review = () => openAula(phase.topicId, aulaKicker(phase.grade), { onStart: () => startPhase(phase), onExit: backToMap });
+  // O método começa pela aula: a 1ª vez num tópico abre a aula antes dos
+  // exercícios. Quem já tem estrelas na fase (progresso de antes das aulas)
+  // vai direto, e pode rever a aula pelo botão do modal.
+  if (topicLesson(phase.topicId) && !P.aulas?.[phase.topicId] && !P.stars[phase.id]) {
+    review();
+    return;
+  }
   openPreStartModal({
     title: topicName(phase.topicId),
     subtitle: `${subjName} • ${phase.grade}º ano (Fase ${phase.index})`,
     qCount: phase.qpp || phase.problems.length || 50,
     tier: phase.tier,
+    onReview: topicLesson(phase.topicId) ? review : undefined,
     onConfirm: () => {
       beginLesson({
         phase, practiceTopicId: null,
@@ -1105,7 +1382,7 @@ function startPhase(phase: Phase) {
   });
 }
 function getAllPhasesPool(): Phase[] {
-  const subjects: SubjectId[] = ["math", "koku", "port", "engl"];
+  const subjects: SubjectId[] = SUBJECTS.map(s => s.id);
   const all: Phase[] = [];
   for (const s of subjects) {
     for (const t of [1, 2, 3]) {
@@ -1116,7 +1393,7 @@ function getAllPhasesPool(): Phase[] {
 }
 
 function getProblemsForTopic(topicId: string): { problems: Problem[]; subjectId: SubjectId | null; tier: number } {
-  const subjects: SubjectId[] = ["math", "koku", "port", "engl"];
+  const subjects: SubjectId[] = SUBJECTS.map(s => s.id);
   for (const s of subjects) {
     for (const t of [1, 2, 3]) {
       const found = buildPhases(s, t).filter(p =>
@@ -1476,7 +1753,14 @@ function renderQuestion() {
     : curTier === 2 
     ? `<span class="q-tier-pill tier-2">🔥 Nível 2: Desafio (+50% XP)</span>`
     : `<span class="q-tier-pill tier-1">⭐ Nível 1: Fundamentos</span>`;
-  $("q-topic").innerHTML = `<span>${topicName(q.topicId)}</span> ${tierPill}`;
+  // Procedência visível: o pai consegue ver, questão a questão, o que saiu da
+  // IA local e o que veio do banco determinístico.
+  const srcPill = q.source === "ia"
+    ? `<span class="q-src-pill src-ia">🧠 IA local (phi4-mini)</span>`
+    : q.source === "banco"
+    ? `<span class="q-src-pill src-banco">📘 Banco local</span>`
+    : "";
+  $("q-topic").innerHTML = `<span>${topicName(q.topicId)}</span> ${tierPill}${srcPill}`;
   $("q-prompt").innerHTML = q.prompt;
   $("q-visual").innerHTML = q.visual ?? "";
   $("q-feedback").hidden = true;
@@ -1484,13 +1768,15 @@ function renderQuestion() {
   box.innerHTML = "";
 
   const lang = q.speakAnswerLang ?? getSubjectLang(CURRENT_SUBJ);
+  // Os enunciados do Kokugo são escritos em português (o japonês fica no visual e na resposta).
+  const promptLang = q.speakPromptLang ?? (CURRENT_SUBJ === "koku" ? "pt-BR" : lang);
   const cleanPrompt = (q.speakPrompt ?? q.prompt).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   
   const listenBtn = $("btn-listen-again") as HTMLButtonElement;
   listenBtn.hidden = false;
-  listenBtn.onclick = () => speak(cleanPrompt, lang);
+  listenBtn.onclick = () => speak(cleanPrompt, promptLang);
   // Lê o enunciado automaticamente nas 4 matérias (antes só inglês/kokugo liam sozinhos).
-  speak(cleanPrompt, lang);
+  speak(cleanPrompt, promptLang);
 
   setupMicPractice(q);
 
@@ -1503,7 +1789,7 @@ function renderQuestion() {
       // rótulo do botão (às vezes em português) com voz japonesa.
       // Sem esses campos, fala a própria alternativa clicada no idioma da matéria
       // (mesma paridade aplicada ao enunciado).
-      if (q.speakAnswer) speak(q.speakAnswer, "ja-JP");
+      if (q.speakAnswer) speak(q.speakAnswer, q.speakAnswerLang ?? "ja-JP");
       else speak(c, q.speakAnswerLang ?? getSubjectLang(CURRENT_SUBJ));
       answer(c, b);
     };
@@ -1522,6 +1808,16 @@ function answer(choice: string, btn: HTMLButtonElement) {
   L.attempts++;
   L.times.push(dt); // conta o tempo de erros também, não só acertos (tempo total real)
   recordAnswer(q.topicId, ok, dt, q.id, choice);
+  if (L.profLevel !== undefined) {
+    // O log é registrado ANTES da adaptação: guarda o nível em que a questão
+    // foi realmente respondida, não o nível já corrigido.
+    L.profAnswers?.push({
+      prompt: q.prompt.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+      ok, seconds: dt,
+      level: L.profLevel, source: q.source === "ia" ? "ia" : "banco",
+    });
+    adaptProfessorLevel(ok, dt);
+  }
 
   // Mostra tutor IA para explicação personalizada
   if (ACTIVE) {
@@ -1575,11 +1871,16 @@ function answer(choice: string, btn: HTMLButtonElement) {
       heartsHud(L.hearts);
     }
     save();
-    L.pendingRequeue = q; // repete no fim
+    // Avaliação do Professor Virtual tem tamanho fixo: o erro é registrado (e vai
+    // para o Treino Inteligente via pushMistake), mas NÃO volta para o fim da
+    // fila — senão uma sessão de 20 questões virava 40+ e o relatório perdia o
+    // sentido. Nas fases normais o "tenta de novo no final" continua valendo.
+    const isAssessment = L.practiceTopicId?.startsWith("__professor:") === true;
+    L.pendingRequeue = isAssessment ? null : q;
     openExplain(q, () => {
       if (L && L.hearts === 0 && L.phase) return finishLesson(true);
       if (!L) return;
-      L.queue.push(q);           // tenta de novo no final
+      if (!isAssessment) L.queue.push(q); // tenta de novo no final
       L.qi++;
       L.pendingRequeue = null;
       renderQuestion();
@@ -1592,6 +1893,7 @@ const pickPraise = () => PRAISE[Math.floor(Math.random() * PRAISE.length)];
 function finishLesson(failed: boolean) {
   stopTimerHud();
   stopGamma();
+  stopProfessorRefill();
   if (!L) return;
   const totalTime = Math.max(1, (Date.now() - L.startWall) / 1000); // relógio de parede: inclui erros e explicação
   const targetTime = challengeTargetSec;
@@ -1652,6 +1954,8 @@ function finishLesson(failed: boolean) {
     if (!FOCUS_XP_BLOCKED) addXp(Math.round(L.firstTryCorrect * 8 * tierMult));
   }
 
+  const donePhase = L.phase;
+  const practiceTopic = L.practiceTopicId;
   // --- MOTOR ADAPTATIVO: Checa promoção de série/nível de dificuldade ---
   let promoHtml = "";
   if (!failed && L.phase && stars >= 3) {
@@ -1674,6 +1978,61 @@ function finishLesson(failed: boolean) {
         </div>`;
       fanfare();
     }
+  }
+
+  // Fim de sessão do Professor Virtual: o aluno não sai só com estrelas, sai
+  // com uma AVALIAÇÃO — o que domina, onde falhou e o que fazer a seguir.
+  let assessmentHtml = "";
+  if (!failed && practiceTopic && practiceTopic.startsWith("__professor:")) {
+    const [, gradeStr, topicStr] = practiceTopic.split(":");
+    const grade = Number(gradeStr), topicIndex = Number(topicStr);
+    const st = getProfState(grade, topicIndex);
+    const startLevel = L.profSessionStartLevel ?? st.level;
+    const level = L.profLevel ?? startLevel;
+    const age = L.profAge ?? ageOf(ACTIVE);
+    const topic = L.profTopic ?? CURRICULUM[grade].topics[topicIndex];
+    const assessment = buildAssessment({
+      answers: L.profAnswers ?? [], age, grade, topic,
+      levelStart: startLevel, levelEnd: level,
+      ageCap: maxLevelForAge(age, grade), earnedCap: st.earnedCap,
+    });
+    // Capacidade comprovada levanta o teto: a idade é o ponto de partida, não
+    // uma prisão. O teto conquistado fica gravado no perfil.
+    const earned = earnedCapAfterSession({
+      earnedCap: st.earnedCap, level,
+      accuracyPct: assessment.accuracyPct,
+      avgTimeSec: assessment.avgTimeSec, targetSec: assessment.targetSec,
+    });
+    // O teto de +0,75 da sessão vale também para o nível gravado: o Professor
+    // sobe "um pouco", nunca joga a criança direto no nível mestre.
+    const sessionCap = Math.min(
+      Math.max(L.profCap ?? effectiveCap({ age, grade, earnedCap: st.earnedCap }), earned.earnedCap),
+      startLevel + 0.75,
+    );
+    const result = computeNextLevel({
+      level, accuracyPct: assessment.accuracyPct, avgTimeSec: assessment.avgTimeSec,
+      targetSec: assessment.targetSec, ageCap: sessionCap,
+    });
+    setProfState(grade, topicIndex, {
+      level: result.level,
+      streak: assessment.accuracyPct >= 85 ? st.streak + 1 : 0,
+      earnedCap: earned.earnedCap,
+    });
+    pushProfessorSession(grade, topicIndex, level, assessment.accuracyPct, assessment.avgTimeSec);
+    pushProfessorAssessment({
+      ts: Date.now(), grade, topicIndex, topic,
+      accuracyPct: assessment.accuracyPct, avgTimeSec: assessment.avgTimeSec,
+      targetSec: assessment.targetSec, verdict: assessment.verdict,
+      levelStart: assessment.levelStart, levelEnd: result.level,
+      aiCount: assessment.aiCount, bankCount: assessment.bankCount,
+    });
+    assessmentHtml = renderAssessmentCard(assessment, {
+      grade, topic, levelSaved: result.level,
+      unlocked: earned.unlocked, earnedCap: earned.earnedCap,
+    });
+    const beforeTier = tierOf(startLevel), afterTier = tierOf(result.level);
+    if (afterTier > beforeTier) promoHtml = `<div class="promo-banner">🎓 O Professor Virtual avaliou seu desempenho: você evoluiu para o nível ${afterTier === 3 ? "Mestre 👑" : "Desafio 🔥"}!</div>`;
+    else if (afterTier < beforeTier) promoHtml = `<div class="promo-banner" style="background:#fff3bf">📚 Vamos reforçar um pouco: o Professor ajustou a dificuldade para você praticar mais.</div>`;
   }
 
   save();
@@ -1705,6 +2064,7 @@ function finishLesson(failed: boolean) {
 
   $("res-stats").innerHTML = `
     ${promoHtml}
+    ${assessmentHtml}
     ${challengeHtml}
     <div class="stat-line"><span>Acertos de primeira</span><b>${L.firstTryCorrect}/${uniq} (${acc}%)</b></div>
     <div class="stat-line"><span>Erros</span><b>${L.mistakes}</b></div>
@@ -1712,8 +2072,6 @@ function finishLesson(failed: boolean) {
     ${challengeStat}
     <div class="stat-line"><span>Tempo médio por questão</span><b>${fmtT(avg)}</b></div>
     <div class="stat-line"><span>Vidas restantes</span><b>${Math.max(0, L.hearts)}</b></div>${focusNote}${goalNote}`;
-  const donePhase = L.phase;
-  const practiceTopic = L.practiceTopicId;
 
   const navigateNext = (targetAction: () => void) => {
     if (shouldTakeBreak()) {
@@ -1728,13 +2086,19 @@ function finishLesson(failed: boolean) {
     navigateNext(() => {
       if (donePhase) startPhase(donePhase);
       else if (practiceTopic === "__smart") startSmartPractice();
-      else if (practiceTopic) startPractice(practiceTopic);
+      else if (practiceTopic && practiceTopic.startsWith("__professor:")) {
+        const [, g, t] = practiceTopic.split(":");
+        startProfessorBatch(Number(g), Number(t));
+      } else if (practiceTopic) startPractice(practiceTopic);
     });
   };
   $("btn-to-map").onclick = () => {
     navigateNext(() => {
       if (donePhase) { renderMap(donePhase.grade, donePhase.tier); show("screen-map"); }
-      else { renderHome(); show("screen-home"); }
+      else if (practiceTopic && practiceTopic.startsWith("__professor:")) {
+        renderProfessorTopics(Number(practiceTopic.split(":")[1]));
+        show("screen-professor-topics");
+      } else { renderHome(); show("screen-home"); }
     });
   };
   $("btn-next-phase").onclick = () => {
@@ -1771,7 +2135,8 @@ function renderExplainStep() {
   ($("explain-prev") as HTMLButtonElement).disabled = exIdx === 0;
   $("explain-next").textContent = exIdx === exSteps.length - 1 ? "Entendi!" : "Próximo passo";
 
-  const lang = getSubjectLang(CURRENT_SUBJ);
+  // As explicações são escritas em português: a voz é pt-BR, salvo passo marcado com outro idioma.
+  const lang = st.lang ?? "pt-BR";
   const explainSpeakBtn = $("btn-explain-speak") as HTMLButtonElement;
   if (explainSpeakBtn) {
     explainSpeakBtn.onclick = () => speak(st.text, lang);
@@ -2372,6 +2737,491 @@ function anzanFinish() {
   AR = null;
 }
 
+/* ---------------- PROFESSOR VIRTUAL (IA LOCAL) ---------------- */
+/** Nível gravado por série+tópico, migrando o formato antigo (chave = série)
+ *  e o formato sem teto conquistado (`earnedCap` ausente → 1). */
+function getProfState(grade: number, topicIndex: number): ProfTopicState {
+  P.professor ??= { grade: 1, states: {}, sessions: [], assessments: [] };
+  const states: Record<string, ProfTopicState | LegacyProfState> = P.professor.states;
+  const key = `${grade}:${topicIndex}`;
+  const saved = states[key];
+  if (saved && typeof saved.level === "number") {
+    const st: ProfTopicState = {
+      level: Math.min(3, Math.max(1, saved.level)),
+      streak: saved.streak ?? 0,
+      earnedCap: Math.min(3, Math.max(1, Number(saved.earnedCap) || 1)),
+    };
+    states[key] = st;
+    return st;
+  }
+  const legacy = saved ?? states[String(grade)];
+  const raw = typeof legacy?.level === "number" ? legacy.level
+    : legacy && "difficulty" in legacy && typeof legacy.difficulty === "number" ? legacy.difficulty
+    : 1;
+  const st: ProfTopicState = {
+    level: Math.min(3, Math.max(1, raw)),
+    streak: legacy?.streak ?? 0,
+    earnedCap: Math.min(3, Math.max(1, Number(legacy?.earnedCap) || 1)),
+  };
+  states[key] = st;
+  return st;
+}
+function setProfState(grade: number, topicIndex: number, next: ProfTopicState) {
+  P.professor!.states[`${grade}:${topicIndex}`] = next;
+  P.professor!.grade = grade;
+  save();
+}
+function pushProfessorSession(grade: number, topicIndex: number, level: number, accuracyPct: number, avgTimeSec: number) {
+  P.professor!.sessions.unshift({ grade, topicIndex, level, accuracyPct, avgTimeSec, ts: Date.now() });
+  if (P.professor!.sessions.length > 100) P.professor!.sessions.length = 100;
+}
+/** Histórico de avaliações, mais recente primeiro — é o que o pai consulta. */
+function pushProfessorAssessment(record: ProfAssessmentRecord) {
+  const prof = P.professor!;
+  prof.assessments.unshift(record);
+  if (prof.assessments.length > 50) prof.assessments.length = 50;
+  save();
+}
+/** "1,4" — o nível é contínuo, e a criança precisa ver que ele se move devagar. */
+function fmtLevel(level: number): string {
+  return level.toFixed(1).replace(".", ",");
+}
+
+/* --- tamanho da sessão: 6 questões não avaliam ninguém --- */
+const PROF_SESSION_KEY = "shougaku_prof_session_v1";
+function professorSessionSize(): number {
+  const saved = Number(localStorage.getItem(PROF_SESSION_KEY));
+  return SESSION_SIZES.some(n => n === saved) ? saved : DEFAULT_SESSION_SIZE;
+}
+
+/* --- pré-aquecimento do cache da IA ---
+   A IA local leva ~40-60 s por exercício. Enquanto o aluno escolhe série e
+   tópico, o servidor já pode estar gerando: é assim que o cache deixa de
+   chegar vazio na hora da lição. */
+const prefetchedAt = new Map<string, number>();
+const PREFETCH_COOLDOWN_MS = 60_000;
+function prefetchProfessor(grade: number, level: number, topicIndex?: number) {
+  const key = `${grade}:${topicIndex ?? "*"}:${Math.round(level * 10)}`;
+  const now = Date.now();
+  const last = prefetchedAt.get(key);
+  if (last !== undefined && now - last < PREFETCH_COOLDOWN_MS) return;
+  prefetchedAt.set(key, now);
+  const body: { grade: number; level: number; topicIndex?: number } = { grade, level };
+  if (topicIndex !== undefined) body.topicIndex = topicIndex;
+  try {
+    void fetch(`${API_BASE}/api/professor/prefetch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).catch(() => { prefetchedAt.delete(key); });
+  } catch {
+    prefetchedAt.delete(key); // servidor fora do ar: tenta de novo na próxima visita
+  }
+}
+
+/* --- reposição pela IA durante a sessão ---
+   Numa sessão de 20 questões (~10 min) a fábrica produz ~10 exercícios novos.
+   Em vez de jogá-los fora, eles entram no lugar das questões FUTURAS que ainda
+   são do banco — a atual e as já respondidas nunca são tocadas. */
+const PROF_REFILL_MS = 25_000;
+let profRefillTimer: number | null = null;
+let profRefillBusy = false;
+function startProfessorRefill() {
+  stopProfessorRefill();
+  profRefillTimer = window.setInterval(() => { void refillProfessorQueue(); }, PROF_REFILL_MS);
+}
+function stopProfessorRefill() {
+  if (profRefillTimer !== null) { clearInterval(profRefillTimer); profRefillTimer = null; }
+}
+async function refillProfessorQueue() {
+  if (profRefillBusy) return;
+  const lesson = L;
+  if (!lesson || lesson.profGrade === undefined || lesson.profTopicIndex === undefined || lesson.profLevel === undefined) {
+    stopProfessorRefill();
+    return;
+  }
+  const grade = lesson.profGrade, topicIndex = lesson.profTopicIndex, level = lesson.profLevel;
+  const topic = lesson.profTopic ?? CURRICULUM[grade].topics[topicIndex];
+  const age = lesson.profAge ?? typicalAgeFor(grade);
+  const pending = bankSlotsAhead(lesson);
+  if (!pending.length) return;
+  profRefillBusy = true;
+  try {
+    const ctx: ProfessorContext = {
+      studentName: ACTIVE.name, grade, topicIndex, topic, level, age, count: pending.length,
+    };
+    const fetched = await fetchProfessorExercises(ctx);
+    if (!fetched || !fetched.exercises.length) return;
+    const after = L;
+    if (!after || after.profGrade !== grade || after.profTopicIndex !== topicIndex) return;
+    // Compõe só o que a IA entregou: o banco não precisa gerar completadores
+    // que seriam descartados na linha seguinte.
+    const aiOnly = { ...ctx, count: Math.min(pending.length, fetched.exercises.length) };
+    const { exercises } = composeQueue(aiOnly, fetched.exercises);
+    const fresh = toProblems(exercises, grade, topic, level).filter(p => p.source === "ia");
+    if (!fresh.length) return;
+    // A fila andou durante a espera da rede: recalcula os alvos agora.
+    const slots = bankSlotsAhead(after);
+    let used = 0;
+    for (const idx of slots) {
+      if (used >= fresh.length) break;
+      after.queue[idx] = fresh[used++];
+    }
+    if (used > 0) professorToast(`🧠 ${used} questão(ões) nova(s) da IA local entraram na fila`);
+  } finally {
+    profRefillBusy = false;
+  }
+}
+/** Índices das questões ainda não exibidas que vieram do banco determinístico. */
+function bankSlotsAhead(lesson: LessonState): number[] {
+  const end = Math.min(lesson.queue.length, lesson.plannedTotal);
+  const slots: number[] = [];
+  for (let i = lesson.qi + 1; i < end; i++) {
+    if (lesson.queue[i].source !== "ia") slots.push(i);
+  }
+  return slots;
+}
+function professorToast(text: string) {
+  const el = document.createElement("div");
+  el.className = "voice-fallback-toast";
+  el.textContent = text;
+  document.body.appendChild(el);
+  setTimeout(() => {
+    el.classList.add("voice-fallback-toast-out");
+    setTimeout(() => el.remove(), 400);
+  }, 4000);
+}
+function describeProfessorStatus(s: ProfessorStatus): string {
+  if (!s.modelReady) return "📘 Usando o banco local agora; a IA local está aquecendo (leva ~1 min na primeira vez).";
+  if (s.cached > 0) return `🧠 IA local (${s.model}) — ${s.cached} exercício(s) prontos no cache.`;
+  if (s.generating) return `🧠 IA local (${s.model}) preparando exercícios em segundo plano${s.tokPerSec ? ` (${s.tokPerSec.toFixed(1)} tokens/s)` : ""}.`;
+  return "📘 Banco local de exercícios — a IA local entra nos próximos lotes.";
+}
+function describeProfessorSource(fetched: ProfessorFetch | null, aiCount: number, total: number): string {
+  const lote = `Lote de ${total} questões: ${aiCount} da IA local, ${total - aiCount} do banco.`;
+  if (!fetched) return `⚠️ Ollama não está rodando — exercícios do banco local. ${lote}`;
+  if (aiCount > 0) return `🧠 IA local (${fetched.model}) entrou nesta sessão. ${lote} ${fetched.cached} no cache.`;
+  if (fetched.lastError) return `⚠️ IA local com problema (${fetched.lastError}) — exercícios do banco local. ${lote}`;
+  if (!fetched.modelReady) return `📘 Usando o banco local agora; a IA local está aquecendo (leva ~1 min na primeira vez). ${lote}`;
+  if (fetched.generating) return `🧠 IA local (${fetched.model}) preparando exercícios — ${fetched.cached} prontos no cache. ${lote}`;
+  return `📘 Exercícios do banco local (instantâneos). ${lote}`;
+}
+/** Rótulos do veredito (iguais aos de `buildAssessment`) e classe de cor. */
+const VERDICT_UI: Record<Assessment["verdict"], { label: string; css: string }> = {
+  "domina": { label: "🏆 Domina", css: "domina" },
+  "em desenvolvimento": { label: "📈 Em desenvolvimento", css: "desenvolvimento" },
+  "precisa reforco": { label: "📚 Precisa reforçar", css: "reforco" },
+};
+/** Enunciados vêm da IA: nada entra no HTML sem passar por aqui. */
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, ch =>
+    ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&#39;");
+}
+/** Tópicos com avaliação "domina" na série — é isso que abre a série seguinte. */
+function masteredTopicsIn(grade: number): number {
+  const assessments = P.professor?.assessments ?? [];
+  const best = new Set<number>();
+  for (const a of assessments) {
+    if (a.grade === grade && a.verdict === "domina") best.add(a.topicIndex);
+  }
+  return best.size;
+}
+function manualUnlocks(): number[] {
+  P.professor ??= { grade: 1, states: {}, sessions: [], assessments: [], unlockedGrades: [] };
+  P.professor.unlockedGrades ??= [];
+  return P.professor.unlockedGrades;
+}
+function unlockGradeByParent(grade: number) {
+  const list = manualUnlocks();
+  if (!list.includes(grade)) list.push(grade);
+  save();
+  renderProfessorGrades();
+  show("screen-professor-grades");
+}
+function renderProfessorGrades() {
+  const groups: Record<string, number[]> = {
+    shougakkou: [1, 2, 3, 4, 5, 6],
+    chuugakkou: [7, 8, 9],
+    colegial: [10, 11, 12],
+  };
+  const age = ageOf(ACTIVE);
+  const manual = manualUnlocks();
+  for (const [key, grades] of Object.entries(groups)) {
+    const grid = $(`professor-grid-${key}`);
+    grid.innerHTML = "";
+    for (const g of grades) {
+      const c = CURRICULUM[g];
+      let level = 1, earnedCap = 1;
+      for (let t = 0; t < c.topics.length; t++) {
+        const st = getProfState(g, t);
+        level = Math.max(level, st.level);
+        earnedCap = Math.max(earnedCap, st.earnedCap);
+      }
+      const tier = tierOf(level);
+      const cap = effectiveCap({ age, grade: g, earnedCap });
+      const gate = gradeGate({
+        grade: g, age, masteredIn: masteredTopicsIn, manual,
+        labelFor: prev => CURRICULUM[prev]?.stageLabel ?? `${prev}º ano`,
+      });
+      const mastered = masteredTopicsIn(g);
+
+      let note = "";
+      if (!gate.unlocked) {
+        note = `<div class="prof-age-note locked">🔒 ${escapeHtml(gate.reason)}</div>
+          <button type="button" class="ghost-btn gc-unlock" data-unlock-grade="${g}">Liberar (Pai&Mãe)</button>`;
+      } else if (g > gradeForAge(age)) {
+        note = manual.includes(g)
+          ? `<div class="prof-age-note unlocked">🔓 Liberada no Painel Pai&Mãe · teto de nível ${fmtLevel(cap)}.</div>`
+          : `<div class="prof-age-note unlocked">🔓 ${escapeHtml(gate.reason)} · teto de nível ${fmtLevel(cap)}.</div>`;
+      } else if (mastered > 0) {
+        note = `<div class="prof-age-note">🏆 ${mastered} de ${TOPICS_PER_GRADE} tópicos dominados.</div>`;
+      }
+
+      const card = document.createElement("div");
+      card.className = gate.unlocked ? "grade-card" : "grade-card grade-card-locked";
+      card.style.setProperty("--g", c.color);
+      card.innerHTML = `
+        <div class="gc-top">
+          <div class="gc-badge">${gate.unlocked ? g : "🔒"}</div>
+          <div>
+            <h3>${c.stageLabel}</h3>
+            <div class="jp">${c.stageJp}</div>
+          </div>
+          <span class="tier-pill tier-${tier}">${tier === 3 ? "👑" : tier === 2 ? "🔥" : "⭐"} Nível ${fmtLevel(level)}</span>
+        </div>${note}`;
+      if (gate.unlocked) {
+        card.onclick = () => { renderProfessorTopics(g); show("screen-professor-topics"); };
+      }
+      grid.appendChild(card);
+    }
+    for (const btn of grid.querySelectorAll<HTMLButtonElement>("button[data-unlock-grade]")) {
+      const grade = Number(btn.dataset.unlockGrade);
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        gateAdmin(() => unlockGradeByParent(grade));
+      };
+    }
+  }
+  // Enquanto o aluno escolhe a série, a IA já começa a gerar para a última
+  // série estudada — o cache deixa de chegar vazio na hora da lição.
+  const lastGrade = Math.min(12, Math.max(1, P.professor?.grade ?? 1));
+  let lastLevel = 1;
+  for (let t = 0; t < CURRICULUM[lastGrade].topics.length; t++) {
+    lastLevel = Math.max(lastLevel, getProfState(lastGrade, t).level);
+  }
+  prefetchProfessor(lastGrade, lastLevel);
+}
+function renderSessionSizePicker() {
+  const box = $("professor-session-size");
+  const current = professorSessionSize();
+  box.innerHTML = `<span class="pss-label">Exercícios nesta sessão:</span>`;
+  for (const size of SESSION_SIZES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pss-btn" + (size === current ? " on" : "");
+    btn.textContent = size === 20 ? "20 (avaliação completa)" : String(size);
+    btn.onclick = () => {
+      localStorage.setItem(PROF_SESSION_KEY, String(size));
+      renderSessionSizePicker();
+    };
+    box.appendChild(btn);
+  }
+  const hint = document.createElement("span");
+  hint.className = "pss-hint";
+  hint.textContent = current >= 20
+    ? "sessão longa: dá base para avaliar e tempo para a IA local entrar"
+    : current >= 12
+    ? "sessão padrão"
+    : "sessão curta: avaliação menos confiável";
+  box.appendChild(hint);
+}
+function renderProfessorTopics(grade: number) {
+  $("professor-topics-title").innerHTML = `${CURRICULUM[grade].stageLabel} — Professor Virtual`;
+  renderSessionSizePicker();
+  const list = $("professor-topics-list");
+  list.innerHTML = "";
+  const age = hasBirth(ACTIVE) ? ageOf(ACTIVE) : typicalAgeFor(grade);
+  const ageCap = maxLevelForAge(age, grade);
+  let gradeLevel = 1;
+  if (hasBirth(ACTIVE) && ageCap === 1) {
+    const note = document.createElement("div");
+    note.className = "prof-age-note";
+    note.textContent = `ℹ️ Série acima da idade típica (${age} anos): começamos no nível 1 e liberamos conforme o desempenho.`;
+    list.appendChild(note);
+  }
+  CURRICULUM[grade].topics.forEach((topic, index) => {
+    const st = getProfState(grade, index);
+    const cap = effectiveCap({ age, grade, earnedCap: st.earnedCap });
+    const level = Math.min(st.level, cap);
+    gradeLevel = Math.max(gradeLevel, level);
+    const tier = tierOf(level);
+    const last = P.professor?.assessments.find(a => a.grade === grade && a.topicIndex === index);
+    const lastLine = last
+      ? `<span class="sub">última avaliação: ${VERDICT_UI[last.verdict].label} · ${last.accuracyPct}% · ${Math.round(last.avgTimeSec)} s/questão</span>`
+      : `<span class="sub">ainda sem avaliação neste tópico</span>`;
+    const unlockTag = cap > ageCap
+      ? `<span class="prof-unlock-tag">🔓 teto ${fmtLevel(cap)}</span>`
+      : "";
+    const row = document.createElement("button");
+    row.className = "phase-row";
+    row.innerHTML = `
+      <span class="phase-num">${index + 1}</span>
+      <span class="phase-info">
+        <span class="name">${topic}</span>
+        ${lastLine}
+      </span>
+      ${unlockTag}
+      <span class="tier-pill tier-${tier}">${tier === 3 ? "👑" : tier === 2 ? "🔥" : "⭐"} Nível ${fmtLevel(level)}</span>`;
+    row.onclick = () => startProfessorBatch(grade, index);
+    list.appendChild(row);
+  });
+  renderProfessorHistory(grade);
+  // Pré-aquece a série inteira: os 4 tópicos entram na fila do servidor.
+  prefetchProfessor(grade, gradeLevel);
+}
+/** Histórico consultável: o pai abre e vê sessão por sessão o que aconteceu. */
+function renderProfessorHistory(grade: number) {
+  const box = $("professor-history");
+  const mine = (P.professor?.assessments ?? []).filter(a => a.grade === grade).slice(0, 12);
+  if (!mine.length) { box.innerHTML = ""; box.hidden = true; return; }
+  box.hidden = false;
+  const rows = mine.map(a => `
+    <div class="assess-hist-row">
+      <span class="assess-hist-when">${new Date(a.ts).toLocaleDateString("pt-BR")}</span>
+      <span class="assess-hist-topic">${escapeHtml(a.topic)}</span>
+      <span class="assess-hist-verdict v-${VERDICT_UI[a.verdict].css}">${VERDICT_UI[a.verdict].label}</span>
+      <span class="assess-hist-num">${a.accuracyPct}% de acerto</span>
+      <span class="assess-hist-num">${Math.round(a.avgTimeSec)} s/questão (meta ${Math.round(a.targetSec)} s)</span>
+      <span class="assess-hist-num">nível ${fmtLevel(a.levelStart)} → ${fmtLevel(a.levelEnd)}</span>
+      <span class="assess-hist-num">🧠 ${a.aiCount} · 📘 ${a.bankCount}</span>
+    </div>`).join("");
+  box.innerHTML = `<details class="assess-history">
+    <summary>📊 Histórico de avaliações desta série (${mine.length})</summary>
+    ${rows}
+  </details>`;
+}
+/**
+ * O cartão de avaliação: a resposta à pergunta "meu filho aprendeu alguma
+ * coisa?". Feito para o pai ler — números, não só emoji.
+ */
+function renderAssessmentCard(
+  a: Assessment,
+  opts: { grade: number; topic: string; levelSaved: number; unlocked: boolean; earnedCap: number },
+): string {
+  const verdictCss = VERDICT_UI[a.verdict].css;
+  const dentroDaMeta = a.avgTimeSec <= a.targetSec;
+  const listBlock = (title: string, items: string[], css: string) => items.length
+    ? `<div class="assess-list ${css}"><h4>${title}</h4><ul>${items.map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul></div>`
+    : "";
+  const unlockBlock = opts.unlocked
+    ? `<div class="assess-unlock">🔓 Capacidade comprovada: liberado o nível ${fmtLevel(opts.earnedCap)} acima do sugerido para a idade</div>`
+    : a.unlockedAboveAge
+    ? `<div class="assess-unlock">🔓 Nível ${fmtLevel(opts.earnedCap)} liberado por desempenho, acima do sugerido para a idade</div>`
+    : "";
+  return `
+  <div class="assess-card">
+    <div class="assess-head">
+      <span class="assess-verdict v-${verdictCss}">${a.verdictLabel}</span>
+      <span class="assess-where">${opts.grade}º ano · ${escapeHtml(opts.topic)}</span>
+    </div>
+    <div class="assess-sub">Avaliação da sessão do Professor Virtual — ${a.answered} questão(ões) respondida(s)</div>
+    <div class="assess-grid">
+      <div class="assess-cell"><span>Acertos</span><b>${a.correct}/${a.answered} (${a.accuracyPct}%)</b></div>
+      <div class="assess-cell ${dentroDaMeta ? "good" : "bad"}"><span>Tempo por questão</span><b>${Math.round(a.avgTimeSec)} s (meta ${Math.round(a.targetSec)} s)</b></div>
+      <div class="assess-cell"><span>Rápidas e certas</span><b>${a.fastCorrect} · lentas ${a.slowCorrect}</b></div>
+      <div class="assess-cell"><span>Nível</span><b>${fmtLevel(a.levelStart)} → ${fmtLevel(a.levelEnd)}</b></div>
+      <div class="assess-cell"><span>Nível gravado</span><b>${fmtLevel(opts.levelSaved)}</b></div>
+      <div class="assess-cell"><span>Procedência</span><b>🧠 ${a.aiCount} IA · 📘 ${a.bankCount} banco</b></div>
+    </div>
+    ${listBlock("✅ O que domina", a.strengths, "good")}
+    ${listBlock("⚠️ Onde falhou", a.gaps, "bad")}
+    ${unlockBlock}
+    <div class="assess-rec">📌 <b>Recomendação:</b> ${escapeHtml(a.recommendation)}</div>
+  </div>`;
+}
+async function startProfessorBatch(grade: number, topicIndex: number) {
+  let age = ageOf(ACTIVE);
+  let presumed = false;
+  if (!hasBirth(ACTIVE)) {
+    const asked = await askBirthDate(grade);
+    age = asked.age;
+    presumed = asked.presumed;
+  }
+  show("screen-professor-loading");
+  const status = $("professor-status");
+  const count = professorSessionSize();
+  status.textContent = `🧠 Falando com o Professor (IA local) — sessão de ${count} questões...`;
+  const st = getProfState(grade, topicIndex);
+  // Idade é o ponto de partida; o teto conquistado manda quando é maior.
+  const cap = effectiveCap({ age, grade, earnedCap: st.earnedCap });
+  const level = Math.min(st.level, cap);
+  const topic = CURRICULUM[grade].topics[topicIndex];
+  const ctx: ProfessorContext = {
+    studentName: ACTIVE.name, grade, topicIndex, topic, level, age, count
+  };
+  // Mantém a fábrica produzindo exatamente esta chave durante a sessão.
+  prefetchProfessor(grade, level, topicIndex);
+  // O status chega antes do lote e conta a verdade ao aluno enquanto ele espera.
+  void fetchProfessorStatus(grade, topicIndex, level).then(s => {
+    if (s) status.textContent = describeProfessorStatus(s);
+  });
+  const fetched = await fetchProfessorExercises(ctx);
+  const { exercises, aiCount } = composeQueue(ctx, fetched?.exercises ?? []);
+  status.textContent = describeProfessorSource(fetched, aiCount, count);
+  beginLesson({
+    phase: null, practiceTopicId: `__professor:${grade}:${topicIndex}`,
+    queue: toProblems(exercises, grade, topic, level),
+    qi: 0, hearts: -1, mistakes: 0, attempts: 0, firstTryCorrect: 0,
+    qStart: performance.now(), times: [], pendingRequeue: null,
+    profLevel: level, profSessionStartLevel: level, profCap: cap, profEarnedCap: st.earnedCap,
+    profGrade: grade, profTopicIndex: topicIndex, profTopic: topic, profAge: age,
+    profAnswers: [],
+  });
+  if (presumed) {
+    const foot = $("lesson-foot-note");
+    foot.textContent = `idade presumida: ${age} anos — cadastre o nascimento para calibrar`;
+    foot.hidden = false;
+  }
+  heartsHud(-1);
+  startTimerHud();
+  // Sessão longa: a IA vai entregando exercícios novos e eles entram no lugar
+  // das questões futuras que ainda são do banco.
+  startProfessorRefill();
+  show("screen-lesson");
+}
+/**
+ * Adaptação dentro da sessão: o nível anda a cada resposta e as questões que
+ * ainda não apareceram são regeradas no novo nível (banco local, instantâneo).
+ * As questões já trocadas pela IA são preservadas — regenerá-las apagaria
+ * justamente o que o aluno precisa ver vindo do phi-4.
+ */
+function adaptProfessorLevel(ok: boolean, seconds: number) {
+  if (!L || L.profLevel === undefined || L.profGrade === undefined || L.profTopicIndex === undefined) return;
+  const grade = L.profGrade, topicIndex = L.profTopicIndex;
+  const age = L.profAge ?? typicalAgeFor(grade);
+  const res = updateLevelAfterAnswer({
+    level: L.profLevel, ok, seconds,
+    targetSec: targetTimeSecFor(age, L.profLevel),
+    ageCap: L.profCap ?? 3,
+    sessionStartLevel: L.profSessionStartLevel ?? L.profLevel,
+  });
+  if (res.level === L.profLevel) return;
+  L.profLevel = res.level;
+  // Só as questões ainda não exibidas do lote planejado e vindas do banco: as
+  // repetições de erro ficam no fim da fila e continuam valendo.
+  const slots = bankSlotsAhead(L);
+  if (slots.length) {
+    const topic = L.profTopic ?? CURRICULUM[grade].topics[topicIndex];
+    const { exercises } = composeQueue({
+      studentName: ACTIVE.name, grade, topicIndex, topic, level: res.level, age, count: slots.length
+    }, []);
+    const fresh = toProblems(exercises, grade, topic, res.level);
+    for (let i = 0; i < fresh.length && i < slots.length; i++) L.queue[slots[i]] = fresh[i];
+  }
+  if (res.note === "subiu") professorToast("⚡ Acertou rápido — o Professor aumentou um pouco a dificuldade");
+  else if (res.note === "desceu") professorToast("📚 Vamos reforçar: dificuldade ajustada");
+}
+
 /* ---------------- PERFIS + PIN PAI&MÃE ---------------- */
 const PROFILE_COLORS = ["#2f9e44", "#e64980", "#f59f00", "#7048e8", "#1971c2", "#e8590c"];
 
@@ -2589,6 +3439,35 @@ function ageOf(pr: ProfileMeta): number {
   const m = n.getMonth() - b.getMonth();
   if (m < 0 || (m === 0 && n.getDate() < b.getDate())) a--;
   return Math.min(120, Math.max(2, a));
+}
+/** Sem data de nascimento a idade é um chute: quem chuta não calibra dificuldade. */
+function hasBirth(pr: ProfileMeta): boolean {
+  if (!pr.birth) return false;
+  return !isNaN(new Date(`${pr.birth}T00:00:00`).getTime());
+}
+/** Modal que pede a data antes do Professor começar; "pular" usa a idade típica da série. */
+function askBirthDate(grade: number): Promise<{ age: number; presumed: boolean }> {
+  const { promise, resolve } = Promise.withResolvers<{ age: number; presumed: boolean }>();
+  const modal = $("birth-gate-modal");
+  const input = $<HTMLInputElement>("birth-gate-input");
+  input.max = new Date().toISOString().slice(0, 10);
+  input.value = ACTIVE.birth ?? "";
+  $("birth-gate-note").textContent =
+    `Sem a data, o Professor usa a idade típica do ${grade}º ano (${typicalAgeFor(grade)} anos).`;
+  modal.hidden = false;
+  $("birth-gate-save").onclick = () => {
+    const value = input.value;
+    if (!value || isNaN(new Date(`${value}T00:00:00`).getTime())) { input.focus(); return; }
+    ACTIVE.birth = value;
+    saveActiveMeta();
+    modal.hidden = true;
+    resolve({ age: ageOf(ACTIVE), presumed: false });
+  };
+  $("birth-gate-skip").onclick = () => {
+    modal.hidden = true;
+    resolve({ age: typicalAgeFor(grade), presumed: true });
+  };
+  return promise;
 }
 function deleteProfile(id: string) {
   const pr = REG.profiles.find(p => p.id === id);

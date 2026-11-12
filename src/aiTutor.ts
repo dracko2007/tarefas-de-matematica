@@ -61,19 +61,21 @@ Forneça:
 Seja encorajador!`;
 }
 
-function parseGeminiResponse(data: any): TutorResponse {
-  const text = data.text || data.response || "";
-  const lines = text.split("\n").filter((l: string) => l.trim());
+function parseGeminiResponse(data: unknown): TutorResponse {
+  const body = typeof data === "object" && data !== null ? data as { text?: unknown; response?: unknown } : {};
+  const raw = typeof body.text === "string" ? body.text : typeof body.response === "string" ? body.response : "";
+  const lines = raw.split("\n").filter(l => l.trim());
 
   return {
     explanation: lines[0] || "Ótimo trabalho! Continue praticando.",
-    hints: lines.slice(1, 3).map((h: string) => h.replace(/^[-•]\s/, "")),
+    hints: lines.slice(1, 3).map(h => h.replace(/^[-•]\s/, "")),
     nextStep: lines[lines.length - 1] || "Próximo exercício",
     difficulty: Math.random() > 0.5 ? "medium" : "easy"
   };
 }
 
-function getFallbackTutoring(ctx: StudentContext, problem: string, correct: boolean): TutorResponse {
+/** Mensagens mostradas quando o tutor online não responde — contrato visível ao aluno. */
+export function getFallbackTutoring(ctx: StudentContext, problem: string, correct: boolean): TutorResponse {
   if (correct) {
     return {
       explanation: "Parabéns! Você acertou! 🎉",

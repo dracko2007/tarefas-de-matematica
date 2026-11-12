@@ -1,11 +1,14 @@
-const CACHE_NAME = "shougakkou-v15";
+const CACHE_NAME = "shougakkou-v17";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.json",
-  "./icon.svg"
+  "./icon.svg",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./icon-maskable-512.png"
 ];
 
 self.addEventListener("install", (event) => {

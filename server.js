@@ -48,6 +48,8 @@ loadDotEnv();
 // nem enviada ao navegador. Defina em um arquivo .env: GEMINI_API_KEY=xxxx
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = 'gemini-3.6-flash';
+const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'phi4-mini:3.8b-q4_K_M';
 
 const DB_DIR = path.join(__dirname, 'data');
 const STUDENTS_FILE = path.join(DB_DIR, 'students.json');
@@ -374,6 +376,8 @@ const STATIC_FILES = new Map([
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
   ['/icon-192.png', ['icon-192.png', 'image/png']],
   ['/icon-512.png', ['icon-512.png', 'image/png']],
+  ['/mario-world.html', ['mario-world.html', 'text/html; charset=utf-8']],
+  ['/three.module.min.js', ['three.module.min.js', 'text/javascript; charset=utf-8']],
   ['/favicon.ico', ['icon.svg', 'image/svg+xml']],
 ]);
 
@@ -431,6 +435,630 @@ function originAllowedForWrite(req) {
   const origin = req.headers.origin;
   if (!origin) return true; // curl/scripts locais do próprio usuário
   return ALLOWED_ORIGINS.has(origin);
+}
+
+// ============================================================================
+// PROFESSOR VIRTUAL — cache local + fábrica de exercícios em background
+// ============================================================================
+// Esta máquina gera ~4 tokens/s: um exercício do phi-4 leva 35-50s. Por isso
+// nenhuma requisição HTTP espera o Ollama — a rota entrega o que já está no
+// cache (validado) e a fábrica repõe em segundo plano, um exercício por vez.
+
+const PROFESSOR_CACHE_FILE = path.join(DB_DIR, 'professor_cache.json');
+const CACHE_TARGET_PER_KEY = 16;  // a partir daqui a chave está "cheia" (a sessão de avaliação tem 20 questões)
+const CACHE_MAX_PER_KEY = 24;     // teto duro por chave (descarta os mais antigos)
+const OLLAMA_KEEP_ALIVE = '30m';  // manter o modelo na RAM: carregar a frio custa ~45s
+// Medido: lote de 3 questões = ~40s de prefill + ~60s de geração, e ~45s a mais
+// se o modelo tiver saído da RAM. 180s abortava o lote no meio; 420s cobre o
+// pior caso — é geração em segundo plano, nenhum aluno espera por ela.
+const OLLAMA_GEN_TIMEOUT_MS = 420_000;
+const OLLAMA_NUM_THREAD = Math.max(1, require('os').cpus().length - 1); // deixa um núcleo para o navegador do aluno
+const OLLAMA_RETRY_MS = 60_000;
+const CACHE_FLUSH_MS = 5_000;
+const MAX_GEN_ATTEMPTS = 3;       // 1 tentativa + 2 correções
+const GEN_BATCH = 3;             // questões por chamada: o prefill de 40s é pago uma vez só
+const GEN_NUM_PREDICT = 750;     // teto de tokens para as 3 questões em JSON
+const KEY_FAIL_LIMIT = 2;         // 2 rodadas sem exercício novo → tópico descansa
+const KEY_COOLDOWN_MS = 30 * 60_000;
+
+/** Regras de série/tópico compartilhadas com o app. Ausentes → sem validação por série. */
+let rules = null;
+try {
+  rules = require('./src/professorRules.js');
+} catch (e) {
+  console.warn(`⚠️  src/professorRules.js indisponível — Professor Virtual sem validação por série (${String(e.message).split('\n')[0]})`);
+}
+
+const GRADE_LABELS = {
+  1: '1º ano do Shougakkou', 2: '2º ano do Shougakkou', 3: '3º ano do Shougakkou',
+  4: '4º ano do Shougakkou', 5: '5º ano do Shougakkou', 6: '6º ano do Shougakkou',
+  7: '1º ano do Chuugakkou', 8: '2º ano do Chuugakkou', 9: '3º ano do Chuugakkou',
+  10: '1º ano do Colegial', 11: '2º ano do Colegial', 12: '3º ano do Colegial',
+};
+const LEVEL_LABELS = ['', 'fundamentos (mais fácil)', 'desafio (médio)', 'mestre (mais difícil)'];
+/** Teto numérico de emergência (só quando professorRules.js não carregou). */
+const FALLBACK_CAPS = { 1: 20, 2: 100, 3: 1000, 4: 10000, 5: 10000, 6: 1000 };
+const FORMAT_EXAMPLE = {
+  prompt: 'Qual número vem depois de 13?',
+  answer: '14',
+  choices: ['12', '13', '14', '15'],
+  steps: ['Depois de 13 vem 14, é só contar mais um.'],
+};
+
+const professor = {
+  cache: new Map(),   // chave → [{ prompt, answer, choices, steps, ts }]
+  topics: new Map(),  // `g{grade}t{topicIndex}` → nome do tópico enviado pelo app
+  queue: new Set(),   // chaves pendentes de reposição
+  fails: new Map(),   // chave → gerações seguidas que não renderam exercício novo
+  cooldown: new Map(),// chave → timestamp até quando ela fica de fora da fila
+  generating: false,
+  warming: false,
+  modelReady: false,
+  modelInstalled: null,
+  lastError: null,
+  tokPerSec: null,
+  downUntil: 0,       // Ollama inacessível: não tentar antes disso
+  flushTimer: null,
+  pumpTimer: null,
+  warmTimer: null,
+};
+
+function levelBucket(level) {
+  const b = Math.round(Number(level) || 1);
+  return b < 1 ? 1 : b > 3 ? 3 : b;
+}
+
+function professorKey(grade, topicIndex, level) {
+  return `g${grade}t${topicIndex}L${levelBucket(level)}`;
+}
+
+function parseProfessorKey(key) {
+  const m = /^g(\d{1,2})t(\d)L(\d)$/.exec(key);
+  if (!m) return null;
+  const grade = Number(m[1]);
+  const topicIndex = Number(m[2]);
+  const bucket = Number(m[3]);
+  if (grade < 1 || grade > 12 || topicIndex > 3 || bucket < 1 || bucket > 3) return null;
+  return { grade, topicIndex, bucket };
+}
+
+function normalizePrompt(s) {
+  return String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function professorAge(grade) {
+  if (rules && typeof rules.typicalAgeFor === 'function') {
+    try {
+      const a = Math.round(Number(rules.typicalAgeFor(grade)));
+      if (Number.isFinite(a) && a >= 3 && a <= 25) return a;
+    } catch (e) { /* regras são best-effort */ }
+  }
+  return grade + 6; // 1º ano do Shougakkou ≈ 7 anos
+}
+
+function clampLevelForAge(level, age, grade) {
+  if (rules && typeof rules.maxLevelForAge === 'function') {
+    try {
+      const max = Number(rules.maxLevelForAge(age, grade));
+      if (Number.isFinite(max) && max >= 1 && max <= 3 && level > max) return max;
+    } catch (e) { /* regras são best-effort */ }
+  }
+  return level;
+}
+
+/** Só entra no cache o que tem forma utilizável pelo app (o botão compara texto com answer). */
+function isWellFormedExercise(ex) {
+  if (!ex || typeof ex.prompt !== 'string') return false;
+  const prompt = ex.prompt.trim();
+  if (prompt.length < 8 || prompt.length > 240 || !/\d/.test(prompt)) return false;
+  if (typeof ex.answer !== 'string' || !ex.answer.trim()) return false;
+  if (!Array.isArray(ex.choices) || ex.choices.length < 4 || ex.choices.length > 5) return false;
+  if (!ex.choices.every((c) => typeof c === 'string' && c.trim())) return false;
+  if (new Set(ex.choices).size !== ex.choices.length) return false;
+  if (!ex.choices.includes(ex.answer)) return false;
+  if (!Array.isArray(ex.steps) || ex.steps.length < 1 || ex.steps.length > 3) return false;
+  return ex.steps.every((s) => typeof s === 'string' && s.trim());
+}
+
+function validateForGrade(ex, grade, topicIndex, level) {
+  if (!rules || typeof rules.validateExercise !== 'function') return { ok: true };
+  try {
+    const verdict = rules.validateExercise(ex, grade, topicIndex, level);
+    if (!verdict) return { ok: false, reason: 'reprovado pelas regras da série' };
+    return { ok: verdict.ok === true, reason: verdict.reason };
+  } catch (e) {
+    return { ok: false, reason: `erro nas regras da série: ${e.message}` };
+  }
+}
+
+function cacheItems(key) {
+  let items = professor.cache.get(key);
+  if (!items) { items = []; professor.cache.set(key, items); }
+  return items;
+}
+
+function cachedCount(key) {
+  if (key) {
+    const items = professor.cache.get(key);
+    return items ? items.length : 0;
+  }
+  let n = 0;
+  for (const items of professor.cache.values()) n += items.length;
+  return n;
+}
+
+function loadProfessorCache() {
+  let raw;
+  try { raw = fs.readFileSync(PROFESSOR_CACHE_FILE, 'utf8'); } catch (e) { return; }
+  let data;
+  try { data = JSON.parse(raw); } catch (e) {
+    console.warn('⚠️  professor_cache.json corrompido — recomeçando com cache vazio');
+    return;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+  let dropped = 0;
+  for (const key of Object.keys(data)) {
+    const list = data[key];
+    const meta = parseProfessorKey(key);
+    if (!meta || !Array.isArray(list)) continue;
+    const kept = [];
+    const molds = new Map(); // esqueleto → quantas já entraram
+    for (const it of list) {
+      if (kept.length >= CACHE_MAX_PER_KEY) break;
+      if (!isWellFormedExercise(it)) { dropped++; continue; }
+      // Regras endurecidas depois da gravação (enunciado vago, conta errada,
+      // resultado já declarado) devem limpar o cache antigo, não sobreviver nele.
+      if (!validateForGrade(it, meta.grade, meta.topicIndex, meta.bucket).ok) { dropped++; continue; }
+      const skeleton = promptSkeleton(it.prompt);
+      const seen = molds.get(skeleton) || 0;
+      if (seen >= SKELETON_LIMIT) { dropped++; continue; } // clones só com o número trocado
+      molds.set(skeleton, seen + 1);
+      kept.push({ prompt: it.prompt, answer: it.answer, choices: it.choices, steps: it.steps, ts: Number(it.ts) || 0 });
+    }
+    if (kept.length) professor.cache.set(key, kept);
+  }
+  if (dropped) {
+    console.log(`🧹 Professor Virtual: ${dropped} exercício(s) do cache descartados pelas regras atuais`);
+    scheduleCacheFlush(); // grava já: o arquivo não deve guardar o que as regras rejeitam
+  }
+}
+
+function scheduleCacheFlush() {
+  if (professor.flushTimer) return;
+  professor.flushTimer = setTimeout(() => {
+    professor.flushTimer = null;
+    const out = {};
+    for (const [key, items] of professor.cache) if (items.length) out[key] = items;
+    try { atomicWriteJson(PROFESSOR_CACHE_FILE, out); }
+    catch (e) { console.warn('⚠️  não consegui gravar professor_cache.json:', e.message); }
+  }, CACHE_FLUSH_MS);
+  professor.flushTimer.unref();
+}
+
+/** Enunciado sem números: "vem depois de 35" e "vem depois de 25" têm o mesmo esqueleto. */
+// 5 de 16: barra o cache virar dezesseis clones do few-shot, mas ainda deixa a
+// fábrica encher tópicos cuja pergunta natural é sempre a mesma ("Quanto é a × b?").
+const SKELETON_LIMIT = 5;
+function promptSkeleton(s) {
+  return normalizePrompt(s).replace(/\d+([.,]\d+)?/g, '#');
+}
+
+/** @returns {boolean} false se for repetido (prompt igual, ou molde já saturado). */
+function addToCache(key, ex) {
+  const items = cacheItems(key);
+  const norm = normalizePrompt(ex.prompt);
+  const skeleton = promptSkeleton(ex.prompt);
+  let sameSkeleton = 0;
+  for (const it of items) {
+    if (normalizePrompt(it.prompt) === norm) return false;
+    if (promptSkeleton(it.prompt) === skeleton && ++sameSkeleton >= SKELETON_LIMIT) return false;
+  }
+  items.push({ prompt: ex.prompt, answer: ex.answer, choices: ex.choices, steps: ex.steps, ts: Date.now() });
+  while (items.length > CACHE_MAX_PER_KEY) items.shift();
+  scheduleCacheFlush();
+  return true;
+}
+
+/** Tira do cache (para não repetir exercício) e devolve no formato do app. */
+function takeFromCache(key, count) {
+  const items = professor.cache.get(key);
+  if (!items || !items.length) return [];
+  const taken = items.splice(0, count);
+  scheduleCacheFlush();
+  return taken.map((it) => ({ prompt: it.prompt, answer: it.answer, choices: it.choices, steps: it.steps }));
+}
+
+// ---- prompt do phi-4 -------------------------------------------------------
+// Estrutura medida contra o Ollama desta máquina: papel + tópico entre aspas +
+// bloco "REGRAS OBRIGATÓRIAS" com proibições em MAIÚSCULAS + few-shot JSON de
+// uma linha. Sem isso o modelo chegou a devolver exercício FÍSICO.
+
+function professorDescriptor(grade, topicIndex, level) {
+  let d = null;
+  if (rules && typeof rules.describeTopic === 'function') {
+    try { d = rules.describeTopic(grade, topicIndex, level); } catch (e) { d = null; }
+  }
+  if (!d || typeof d !== 'object') d = {};
+
+  const flag = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
+  const allowsVariables = flag(d.allowsVariables, grade >= 6);
+  const allowsFractions = flag(d.allowsFractions, grade >= 3);
+  const allowsDecimals = flag(d.allowsDecimals, grade >= 4);
+  const allowsNegatives = flag(d.allowsNegatives, grade >= 7);
+
+  let cap = Number(d.numberCapForLevel);
+  if (!Number.isFinite(cap)) cap = Number(d.numberMax);
+  if (!Number.isFinite(cap) && rules && typeof rules.numberCapFor === 'function') {
+    try { cap = Number(rules.numberCapFor(grade, level)); } catch (e) { cap = NaN; }
+  }
+  // Sem as regras carregadas ainda vale limitar a magnitude: phi-4 sem teto inventa números enormes.
+  if (!Number.isFinite(cap)) cap = FALLBACK_CAPS[grade] || NaN;
+
+  // numberRange das regras vem como faixa crua ("de 1 a 50"); o texto da regra é montado aqui.
+  let range = String(d.numberRange || '').trim();
+  if (!range && Number.isFinite(cap) && cap > 0) range = allowsNegatives ? `de -${cap} a ${cap}` : `de 1 a ${cap}`;
+  const numbersRule = range ? `${allowsDecimals ? 'números' : 'números inteiros'} ${range}` : '';
+
+  return {
+    topic: String(d.topic || professor.topics.get(`g${grade}t${topicIndex}`) || 'matemática').slice(0, 120),
+    gradeLabel: String(d.gradeLabel || GRADE_LABELS[grade] || `${grade}º ano`),
+    // `guidance` é a dica curta do tópico; `promptGuidance` já repete faixa, proibições e exemplo — evitamos duplicar.
+    guidance: String(d.guidance || d.promptGuidance || '').trim(),
+    numbersRule,
+    allowsVariables,
+    allowsFractions,
+    allowsDecimals,
+    allowsNegatives,
+    extraForbid: Array.isArray(d.forbid) ? d.forbid.filter((x) => typeof x === 'string' && x.trim()) : [],
+    example: d.example && typeof d.example === 'object' ? d.example : null,
+  };
+}
+
+function buildProfessorPrompt(grade, topicIndex, level, age, correction, recentPrompts, batch) {
+  const d = professorDescriptor(grade, topicIndex, level);
+  // As regras da série já trazem as proibições redigidas; só geramos a lista
+  // genérica quando professorRules.js não está disponível.
+  let forbidLines = d.extraForbid.map((f) => `- ${/^(n[ãa]o|proibido)\b/i.test(f.trim()) ? f.trim() : `PROIBIDO ${f.trim()}`}.`);
+  if (!forbidLines.length) {
+    const banned = [];
+    if (!d.allowsVariables) banned.push('incógnita', 'letra x', 'equação', 'álgebra');
+    if (!d.allowsFractions) banned.push('fração');
+    if (!d.allowsDecimals) banned.push('número decimal');
+    if (!d.allowsNegatives) banned.push('número negativo');
+    if (banned.length) forbidLines = [`- PROIBIDO usar ${banned.join(', ')}.`];
+  }
+
+  const lines = [
+    `Você é professor de matemática do ${d.gradeLabel} (escola japonesa). O aluno tem ${age} anos.`,
+    batch > 1
+      ? `Crie ${batch} questões DIFERENTES de matemática escolar sobre o tópico: "${d.topic}".`
+      : `Crie UMA questão de matemática escolar sobre o tópico: "${d.topic}".`,
+    `Nível pedido: ${LEVEL_LABELS[levelBucket(level)]}.`,
+    'REGRAS OBRIGATÓRIAS:',
+  ];
+  if (d.numbersRule) lines.push(`- Use somente ${d.numbersRule}.`);
+  for (const line of forbidLines) lines.push(line);
+  lines.push('- PROIBIDO propor atividade física, esporte, alongamento ou brincadeira corporal: é uma questão de MATEMÁTICA escrita.');
+  if (d.guidance) lines.push(`- ${d.guidance}`);
+  lines.push('- O enunciado é uma pergunta curta em português do Brasil, com no máximo 120 caracteres.');
+  lines.push('- A resposta deve ser exata e aparecer idêntica entre as alternativas.');
+  lines.push('- São 4 alternativas diferentes entre si, todas no mesmo formato da resposta.');
+  lines.push('- De 1 a 3 passos curtos em "steps", ensinando como se resolve.');
+  if (batch > 1) lines.push(`- As ${batch} questões têm tipos de pergunta DIFERENTES entre si (não troque só os números).`);
+  lines.push('EXEMPLO do formato exato (siga a estrutura, mas crie outra questão, com outros números E outro tipo de pergunta):');
+  lines.push(JSON.stringify(batch > 1 ? { exercises: [d.example || FORMAT_EXAMPLE] } : (d.example || FORMAT_EXAMPLE)));
+  // phi-4 clona o few-shot: sem esta lista o cache enche de "qual número vem
+  // depois de N" só trocando o N, e a IA não acrescenta nada ao banco local.
+  if (recentPrompts && recentPrompts.length) {
+    lines.push('JÁ USADOS (não repita nem troque só o número destes enunciados):');
+    for (const p of recentPrompts) lines.push(`- ${p}`);
+  }
+  if (correction) lines.push(`ATENÇÃO: a questão anterior foi rejeitada: ${correction}. Corrija isso agora.`);
+  lines.push(batch > 1
+    ? `Responda SOMENTE com o JSON {"exercises":[...]} com as ${batch} questões, sem texto fora do JSON.`
+    : 'Responda SOMENTE com o JSON, sem texto fora do JSON.');
+  return lines.join('\n');
+}
+
+function coerceExercise(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const text = (v) => (
+    typeof v === 'string' ? v.trim()
+      : typeof v === 'number' && Number.isFinite(v) ? String(v)
+        : ''
+  );
+  const choicesSrc = Array.isArray(raw.choices) ? raw.choices
+    : Array.isArray(raw.alternativas) ? raw.alternativas
+      : Array.isArray(raw.options) ? raw.options : [];
+  const stepsSrc = Array.isArray(raw.steps) ? raw.steps
+    : Array.isArray(raw.passos) ? raw.passos
+      : typeof raw.steps === 'string' ? [raw.steps] : [];
+  return {
+    prompt: text(raw.prompt !== undefined ? raw.prompt : raw.enunciado),
+    answer: text(raw.answer !== undefined ? raw.answer : raw.resposta),
+    choices: choicesSrc.map(text).filter(Boolean),
+    steps: stepsSrc.map(text).filter(Boolean).slice(0, 3),
+  };
+}
+
+/** @returns {Array} exercícios saneados do JSON do modelo (1 objeto ou lista). */
+function extractExercises(responseText) {
+  const s = String(responseText || '');
+  let data = null;
+  try { data = JSON.parse(s); } catch (e) {
+    const i = s.indexOf('{');
+    const j = s.lastIndexOf('}');
+    if (i < 0 || j <= i) return [];
+    try { data = JSON.parse(s.slice(i, j + 1)); } catch (e2) { return []; }
+  }
+  let list = null;
+  if (Array.isArray(data)) list = data;
+  else if (data && Array.isArray(data.exercises)) list = data.exercises;
+  else if (data && Array.isArray(data.exercicios)) list = data.exercicios;
+  else list = [data];
+  const out = [];
+  for (const item of list) {
+    const ex = coerceExercise(item);
+    if (ex) out.push(ex);
+  }
+  return out;
+}
+
+// ---- chamadas ao Ollama ----------------------------------------------------
+
+async function ollamaGenerate(prompt, numPredict) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), OLLAMA_GEN_TIMEOUT_MS);
+  try {
+    const r = await fetch(`${OLLAMA_URL}/api/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: OLLAMA_MODEL,
+        prompt,
+        format: 'json',
+        stream: false,
+        keep_alive: OLLAMA_KEEP_ALIVE,
+        options: {
+          temperature: 0.55,
+          top_p: 0.9,
+          num_predict: numPredict,
+          num_ctx: 2048,
+          num_thread: OLLAMA_NUM_THREAD,
+        },
+      }),
+      signal: controller.signal,
+    });
+    if (!r.ok) throw new Error(`Ollama respondeu ${r.status}`);
+    const data = await r.json();
+    if (data && data.eval_count > 0 && data.eval_duration > 0) {
+      professor.tokPerSec = Math.round((data.eval_count / (data.eval_duration / 1e9)) * 10) / 10;
+    }
+    return String((data && data.response) || '');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkModelInstalled() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const r = await fetch(`${OLLAMA_URL}/api/tags`, { signal: controller.signal });
+    if (!r.ok) throw new Error(`Ollama respondeu ${r.status} em /api/tags`);
+    const data = await r.json();
+    const names = Array.isArray(data && data.models)
+      ? data.models.map((m) => String((m && (m.name || m.model)) || ''))
+      : [];
+    const withTag = OLLAMA_MODEL.includes(':') ? OLLAMA_MODEL : `${OLLAMA_MODEL}:latest`;
+    professor.modelInstalled = names.some((n) => n === OLLAMA_MODEL || n === withTag);
+    if (!professor.modelInstalled) {
+      professor.lastError = `modelo ${OLLAMA_MODEL} não está instalado (rode: ollama pull ${OLLAMA_MODEL})`;
+    }
+    return professor.modelInstalled;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function scheduleWarmUp() {
+  if (professor.warmTimer) return;
+  professor.warmTimer = setTimeout(() => { professor.warmTimer = null; warmUpModel(); }, OLLAMA_RETRY_MS);
+  professor.warmTimer.unref();
+}
+
+/** Carga a frio custa ~45s nesta máquina: fazemos uma vez, no boot, em background. */
+async function warmUpModel() {
+  if (professor.warming || professor.modelReady) return;
+  professor.warming = true;
+  try {
+    const installed = professor.modelInstalled === true ? true : await checkModelInstalled();
+    if (!installed) throw new Error(`modelo ${OLLAMA_MODEL} não está instalado`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), OLLAMA_GEN_TIMEOUT_MS);
+    try {
+      const r = await fetch(`${OLLAMA_URL}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: OLLAMA_MODEL,
+          prompt: '2+2',
+          stream: false,
+          keep_alive: OLLAMA_KEEP_ALIVE,
+          options: { num_predict: 1, num_thread: OLLAMA_NUM_THREAD },
+        }),
+        signal: controller.signal,
+      });
+      if (!r.ok) throw new Error(`Ollama respondeu ${r.status}`);
+      await r.json();
+    } finally {
+      clearTimeout(timer);
+    }
+    professor.modelReady = true;
+    professor.downUntil = 0;
+    professor.lastError = null;
+  } catch (e) {
+    professor.modelReady = false;
+    if (professor.modelInstalled === false) {
+      professor.lastError = `modelo ${OLLAMA_MODEL} não está instalado (rode: ollama pull ${OLLAMA_MODEL})`;
+    } else if (e && e.name === 'AbortError') {
+      professor.lastError = 'o modelo não terminou de carregar a tempo';
+    } else {
+      professor.lastError = `Ollama indisponível: ${(e && e.message) || e}`;
+    }
+    scheduleWarmUp();
+  } finally {
+    professor.warming = false;
+    pumpFactory();
+  }
+}
+
+// ---- fábrica em background (single-flight: o CPU só aguenta uma inferência) -
+
+function enqueueKey(key) {
+  if (!parseProfessorKey(key)) return;
+  if (cachedCount(key) >= CACHE_MAX_PER_KEY) return;
+  professor.queue.add(key);
+  pumpFactory();
+}
+
+function prewarmNextBucket(key) {
+  const meta = parseProfessorKey(key);
+  if (!meta || meta.bucket >= 3) return;
+  const next = `g${meta.grade}t${meta.topicIndex}L${meta.bucket + 1}`;
+  if (cachedCount(next) >= CACHE_TARGET_PER_KEY) return;
+  professor.queue.add(next); // o aluno pode subir de nível a qualquer momento
+}
+
+function schedulePump(ms) {
+  if (professor.pumpTimer) return;
+  professor.pumpTimer = setTimeout(() => { professor.pumpTimer = null; pumpFactory(); }, Math.max(50, ms));
+  professor.pumpTimer.unref();
+}
+
+function pumpFactory() {
+  if (professor.generating || professor.warming || !professor.queue.size) return;
+  const wait = professor.downUntil - Date.now();
+  if (wait > 0) { schedulePump(wait); return; }
+
+  const now = Date.now();
+  let key = null;
+  let soonest = 0;
+  for (const k of Array.from(professor.queue)) {
+    if (cachedCount(k) >= CACHE_TARGET_PER_KEY) {
+      professor.queue.delete(k);
+      professor.fails.delete(k);
+      prewarmNextBucket(k);
+      continue;
+    }
+    // Tópico onde a IA só repete o mesmo molde: descansa antes de gastar mais
+    // 3 minutos de CPU nele (o banco local já cobre o aluno nesse meio-tempo).
+    const cooldown = professor.cooldown.get(k) || 0;
+    if (cooldown > now) {
+      if (!soonest || cooldown < soonest) soonest = cooldown;
+      continue;
+    }
+    key = k;
+    break;
+  }
+  if (!key) {
+    if (soonest) schedulePump(soonest - now);
+    else if (professor.queue.size) schedulePump(50);
+    return;
+  }
+
+  professor.generating = true;
+  const before = cachedCount(key);
+  generateForKey(key).catch((e) => {
+    // Conexão caiu ou estourou o tempo: parar a fila e voltar em 60s, sem loop apertado.
+    professor.lastError = e && e.name === 'AbortError'
+      ? `a IA passou de ${Math.round(OLLAMA_GEN_TIMEOUT_MS / 1000)}s gerando e foi interrompida`
+      : `Ollama indisponível: ${(e && e.message) || e}`;
+    professor.modelReady = false;
+    professor.downUntil = Date.now() + OLLAMA_RETRY_MS;
+    scheduleWarmUp();
+  }).then(() => {
+    professor.generating = false;
+    if (cachedCount(key) > before) {
+      professor.fails.delete(key);
+    } else {
+      const fails = (professor.fails.get(key) || 0) + 1;
+      professor.fails.set(key, fails);
+      if (fails >= KEY_FAIL_LIMIT) {
+        professor.cooldown.set(key, Date.now() + KEY_COOLDOWN_MS);
+        professor.fails.delete(key);
+      }
+    }
+    if (cachedCount(key) >= CACHE_TARGET_PER_KEY) {
+      professor.queue.delete(key);
+      prewarmNextBucket(key);
+    }
+    const pause = professor.downUntil - Date.now();
+    schedulePump(pause > 0 ? pause : 250);
+  });
+}
+
+/**
+ * Gera um LOTE por chamada. Medido nesta máquina: processar o prompt custa ~40 s
+ * fixos (244 tokens a ~6 tok/s de prefill) e cada questão sai por ~20 s de
+ * geração. Pedir 3 de uma vez derruba o custo de ~70 s para ~34 s por exercício,
+ * que é o que enche o cache rápido o bastante para uma sessão de 20 questões.
+ */
+async function generateForKey(key) {
+  const meta = parseProfessorKey(key);
+  if (!meta) { professor.queue.delete(key); return; }
+  const level = meta.bucket;
+  const age = professorAge(meta.grade);
+  let correction = '';
+
+  for (let attempt = 1; attempt <= MAX_GEN_ATTEMPTS; attempt++) {
+    const recent = (professor.cache.get(key) || []).slice(-4).map((it) => it.prompt);
+    const prompt = buildProfessorPrompt(meta.grade, meta.topicIndex, level, age, correction, recent, GEN_BATCH);
+    const raw = await ollamaGenerate(prompt, GEN_NUM_PREDICT);
+    professor.modelReady = true; // respondeu: o modelo está de pé
+    const candidates = extractExercises(raw);
+    if (!candidates.length) {
+      correction = 'o JSON veio fora do formato (precisa de {"exercises":[...]} com enunciado, resposta exata, 4 alternativas diferentes contendo a resposta e de 1 a 3 passos)';
+      continue;
+    }
+
+    let added = 0;
+    for (const ex of candidates) {
+      if (!isWellFormedExercise(ex)) {
+        correction = 'uma das questões veio fora do formato (enunciado com número, resposta entre as alternativas, 1 a 3 passos)';
+        continue;
+      }
+      const verdict = validateForGrade(ex, meta.grade, meta.topicIndex, level);
+      if (!verdict.ok) {
+        correction = verdict.reason || 'uma das questões não combina com a série pedida';
+        continue;
+      }
+      if (addToCache(key, ex)) added++;
+      else correction = 'essa questão já existe no caderno, crie outras diferentes';
+    }
+    if (added > 0) {
+      professor.lastError = null;
+      return;
+    }
+  }
+  professor.lastError = `a IA errou ${MAX_GEN_ATTEMPTS} vezes seguidas: ${correction}`;
+}
+
+function startProfessorFactory() {
+  loadProfessorCache();
+  const cached = cachedCount(null);
+  checkModelInstalled().then(
+    (installed) => (installed
+      ? `${OLLAMA_MODEL} instalado`
+      : `${OLLAMA_MODEL} NÃO instalado (rode: ollama pull ${OLLAMA_MODEL})`),
+    (e) => {
+      professor.lastError = `Ollama indisponível: ${(e && e.message) || e}`;
+      return `${OLLAMA_MODEL} — Ollama offline`;
+    },
+  ).then((status) => {
+    console.log(`🧠 Professor Virtual: ${status} · ${cached} exercícios em cache`);
+    warmUpModel(); // carga a frio em background; o aluno nunca espera por ela
+  });
 }
 
 function handleRequest(req, res) {
@@ -694,6 +1322,127 @@ function handleRequest(req, res) {
     });
   }
 
+  // ---- Professor Virtual: entrega do cache, nunca espera a IA -----------
+  if (req.method === 'POST' && pathname === '/api/professor/exercises') {
+    if (!originAllowedForWrite(req)) return sendJson(res, 403, { error: 'Origem não autorizada' });
+    if (!rateLimit(`professor:${ip}`, 120, 60_000)) {
+      return sendJson(res, 429, { error: 'Muitas requisições ao Professor Virtual. Espere um pouco.' });
+    }
+    return readBody(req, res, (body) => {
+      let parsed;
+      try { parsed = JSON.parse(body); } catch (e) { return sendJson(res, 400, { error: 'JSON inválido' }); }
+
+      const grade = Number(parsed.grade);
+      if (!Number.isInteger(grade) || grade < 1 || grade > 12) {
+        return sendJson(res, 400, { error: 'grade precisa ser inteiro de 1 a 12' });
+      }
+      const topicIndex = Number(parsed.topicIndex);
+      if (!Number.isInteger(topicIndex) || topicIndex < 0 || topicIndex > 3) {
+        return sendJson(res, 400, { error: 'topicIndex precisa ser inteiro de 0 a 3' });
+      }
+      let level = Number(parsed.level);
+      if (!Number.isFinite(level) || level < 1 || level > 3) {
+        return sendJson(res, 400, { error: 'level precisa ser um número de 1 a 3' });
+      }
+      let age = Number(parsed.age);
+      if (!Number.isInteger(age) || age < 3 || age > 25) age = professorAge(grade);
+      const count = Math.min(24, Math.max(1, Math.trunc(Number(parsed.count)) || 1));
+      const topic = String(parsed.topic || '').slice(0, 200).trim();
+      if (topic) professor.topics.set(`g${grade}t${topicIndex}`, topic);
+
+      level = clampLevelForAge(level, age, grade); // criança de 7 anos nunca recebe nível de mestre
+      const key = professorKey(grade, topicIndex, level);
+      const exercises = takeFromCache(key, count);
+      // Pedido do aluno cancela o castigo da fábrica: se essa chave estava em
+      // cooldown por falhas, ela volta para a fila agora (prefetch não faz isso).
+      professor.cooldown.delete(key);
+      professor.fails.delete(key);
+      enqueueKey(key); // repõe em background o que foi entregue
+
+      sendJson(res, 200, {
+        exercises,
+        source: exercises.length ? 'ollama' : 'empty',
+        cached: cachedCount(key),
+        generating: professor.generating,
+        modelReady: professor.modelReady,
+        model: OLLAMA_MODEL,
+        lastError: professor.lastError,
+      });
+    });
+  }
+
+  // ---- Professor Virtual: pré-aquecimento enquanto o aluno navega ---------
+  // O app chama isto ao abrir a lista de séries/tópicos. Só enfileira chaves;
+  // a inferência continua acontecendo uma de cada vez, na fábrica de fundo.
+  if (req.method === 'POST' && pathname === '/api/professor/prefetch') {
+    if (!originAllowedForWrite(req)) return sendJson(res, 403, { error: 'Origem não autorizada' });
+    if (!rateLimit(`professor-prefetch:${ip}`, 120, 60_000)) {
+      return sendJson(res, 429, { error: 'Muitos pedidos de pré-aquecimento. Espere um pouco.' });
+    }
+    return readBody(req, res, (body) => {
+      let parsed;
+      try { parsed = JSON.parse(body); } catch (e) { return sendJson(res, 400, { error: 'JSON inválido' }); }
+
+      const grade = Number(parsed.grade);
+      if (!Number.isInteger(grade) || grade < 1 || grade > 12) {
+        return sendJson(res, 400, { error: 'grade precisa ser inteiro de 1 a 12' });
+      }
+      const level = Number(parsed.level);
+      if (!Number.isFinite(level) || level < 1 || level > 3) {
+        return sendJson(res, 400, { error: 'level precisa ser um número de 1 a 3' });
+      }
+      let topicIndexes;
+      if (parsed.topicIndex === undefined || parsed.topicIndex === null) {
+        topicIndexes = [0, 1, 2, 3]; // série inteira: os 4 tópicos que o app mostra
+      } else {
+        const topicIndex = Number(parsed.topicIndex);
+        if (!Number.isInteger(topicIndex) || topicIndex < 0 || topicIndex > 3) {
+          return sendJson(res, 400, { error: 'topicIndex precisa ser inteiro de 0 a 3' });
+        }
+        topicIndexes = [topicIndex];
+      }
+
+      const queued = [];
+      const cached = {};
+      for (const topicIndex of topicIndexes) {
+        const key = professorKey(grade, topicIndex, level);
+        const have = cachedCount(key);
+        cached[key] = have;
+        if (have >= CACHE_TARGET_PER_KEY) continue; // chave cheia: não gasta CPU
+        enqueueKey(key);
+        if (professor.queue.has(key)) queued.push(key);
+      }
+
+      sendJson(res, 200, {
+        queued,
+        cached,
+        generating: professor.generating,
+        modelReady: professor.modelReady,
+      });
+    });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/professor/status') {
+    if (!rateLimit(`professor-status:${ip}`, 240, 60_000)) {
+      return sendJson(res, 429, { error: 'Muitos pedidos de status. Espere um instante.' });
+    }
+    const grade = Number(query.grade);
+    const topicIndex = Number(query.topicIndex);
+    const level = Number(query.level);
+    const hasKey = Number.isInteger(grade) && grade >= 1 && grade <= 12
+      && Number.isInteger(topicIndex) && topicIndex >= 0 && topicIndex <= 3
+      && Number.isFinite(level) && level >= 1 && level <= 3;
+    return sendJson(res, 200, {
+      modelReady: professor.modelReady,
+      model: OLLAMA_MODEL,
+      cached: cachedCount(hasKey ? professorKey(grade, topicIndex, level) : null),
+      generating: professor.generating,
+      queued: professor.queue.size,
+      lastError: professor.lastError,
+      tokPerSec: professor.tokPerSec,
+    });
+  }
+
   sendJson(res, 404, { error: 'Not Found' });
 }
 
@@ -784,7 +1533,7 @@ async function startServers() {
   console.log(`
 👥 Perfis salvos: ${profileCount()}
 💾 Dados:  ${DB_DIR}
-🔌 API:    /api/health · /api/students · /api/progress/:id · /api/chat · /api/tts
+🔌 API:    /api/health · /api/students · /api/progress/:id · /api/chat · /api/tts · /api/professor/*
 
 Abra:  http://127.0.0.1:${WEB_PORT}/index.html
 Pressione Ctrl+C para parar
@@ -795,6 +1544,9 @@ Pressione Ctrl+C para parar
     console.log('📝 Criando registro inicial de perfis (Naoto + Eliza)...');
     try { saveStudents(structuredClone(DEFAULT_STUDENTS)); } catch (e) { console.error(e.message); }
   }
+
+  // Professor Virtual: carrega o cache e aquece o modelo local em background.
+  startProfessorFactory();
 
   // Um request ruim não pode derrubar o estudo das crianças.
   process.on('uncaughtException', (e) => console.error('⚠️  Exceção não tratada:', e));

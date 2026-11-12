@@ -5,3 +5,9 @@ data/tts/
 data/progress/
 data/students.json
 *.log
+
+# dados dos alunos e progresso (não vão para o GitHub nem para a Vercel)
+data/
+.claude/settings.local.json
+mario-world.html
+three.module.min.js

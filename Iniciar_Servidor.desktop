@@ -2,9 +2,9 @@
 Version=1.0
 Type=Application
 Name=🎒 Iniciar Estudos
-Comment=Inicia os servidores locais do Estudos Shougakkou e abre no navegador
-Exec="/home/master/Área de trabalho/tarefas de matematica/iniciar_servidor.sh"
-Path=/home/master/Área de trabalho/tarefas de matematica
+Comment=Inicia o Ollama e o servidor do Estudos Shougakkou (2 cliques) e abre no navegador
+Exec="/media/shiokawa/0CCCA5F6CCA5DA6A/tarefas_de_matematica.bak/iniciar_servidor.sh"
+Path=/media/shiokawa/0CCCA5F6CCA5DA6A/tarefas_de_matematica.bak
 Icon=applications-education
 Terminal=true
 Categories=Education;
