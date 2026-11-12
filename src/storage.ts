@@ -178,6 +178,7 @@ export function loadProgress(id: string): Progress {
       base.missed = Array.isArray(saved.missed) ? saved.missed : [];
       base.tiers = (saved.tiers && typeof saved.tiers === "object") ? saved.tiers : {};
       base.unlockAll = !!saved.unlockAll;
+      base.lastPos = saved.lastPos && typeof saved.lastPos.phaseId === "string" ? saved.lastPos : undefined;
       base.placement = saved.placement && Array.isArray(saved.placement.passed) ? saved.placement : undefined;
       base.redeemedMin = Number(saved.redeemedMin) || 0;
       base.redemptions = Array.isArray(saved.redemptions) ? saved.redemptions : [];

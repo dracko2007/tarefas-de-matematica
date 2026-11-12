@@ -29,6 +29,8 @@ export interface Progress {
   redeemedMin?: number;                    // minutos de celular já usados (resgatados pelos pais)
   redemptions?: { ts: number; min: number }[]; // histórico de resgates, mais recente primeiro
   /** sugestão do teste de nivelamento, à espera dos pais (Painel Pai&Mãe → aceitar ou ignorar) */
+  /** onde o aluno parou: a tela inicial oferece "Continuar" (vale em qualquer aparelho, pela nuvem) */
+  lastPos?: { subj: string; grade: number; tier: number; phaseId: string; ts: number };
   placement?: { ts: number; grade: number; track: string; passed: string[]; tested: number };
   unlockAll?: boolean;                     // se true, desbloqueia todas as fases e níveis do mapa
   aulas?: Record<string, number>;          // topicId -> quando a aula foi concluída (a 1ª fase do tópico abre pela aula)

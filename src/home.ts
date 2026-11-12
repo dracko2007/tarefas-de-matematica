@@ -1,4 +1,5 @@
 // home.ts — gerado a partir de app.ts (divisão por área); veja README.
+import type { SubjectId } from "./gen";
 import { TRACKS, placementPlan, suggestNext, tracksIn, type Track } from "./tracks";
 import { SUBJECTS, buildPhases, gradePhasesFor, isTrail, topicName } from "./gen";
 import { BACKEND_ENABLED } from "./backend";
@@ -12,6 +13,8 @@ import { getGradeTier } from "./storage";
 import { aulaKicker, openAula } from "./aula";
 import { startPhase, startPlacement } from "./lesson";
 import { escapeHtml } from "./professor";
+import * as cloud from "./cloud";
+import { joinFamily } from "./sync";
 
 
 /* ---------------- HOME ---------------- */
@@ -84,6 +87,8 @@ export function renderHome() {
     `Sessão ideal para ${ageOf(S.ACTIVE)} anos: ~${suggestedSessionMin()} min com pausa de 5 (regra: 2–5 min de foco por ano de idade).`;
   $("home-prize-note").textContent = S.ACTIVE.admin ? "Você está no perfil Pai&Mãe (administração)."
     : `Prêmio: ${XP_PER_HOUR} XP = 1 hora de celular. Você tem ${phoneMinutes()} min e faltam ${XP_PER_HOUR - (S.P.xp % XP_PER_HOUR)} XP para a próxima hora.`;
+  renderContinue();
+  renderCloudJoin();
   $("bank-info").textContent = `${totalQuestions(S.PHASES)} exercícios disponíveis com explicação passo a passo.`;
 }
 
@@ -225,4 +230,62 @@ function renderTrackTabs(grade: number, all: Phase[], tracks: Track[], shown: Ph
     box.appendChild(n);
   }
   void shown;
+}
+
+/** "Continuar de onde parou": a última fase jogada (ou a seguinte, se ela já foi concluída com 2★). */
+function renderContinue() {
+  const box = $("home-continue");
+  box.innerHTML = "";
+  box.hidden = true;
+  const pos = S.P.lastPos;
+  if (!pos || S.ACTIVE.admin) return;
+  const phases = gradePhasesFor(pos.subj as SubjectId, pos.grade, pos.tier);
+  let target = phases.find(p => p.id === pos.phaseId);
+  if (!target) return;
+  if ((S.P.stars[target.id] ?? 0) >= 2) {
+    const next = phases.find(p => p.index === target!.index + 1 && p.track === target!.track);
+    if (next) target = next;
+  }
+  const subj = SUBJECTS.find(s => s.id === pos.subj);
+  const go = target;
+  box.hidden = false;
+  const card = document.createElement("div");
+  card.className = "reward-card";
+  card.innerHTML = `<div class="reward-card-head"><span class="reward-icon">▶️</span><b>Continuar de onde parou</b></div>
+    <div class="muted reward-note">${subj ? `${subj.icon} ${escapeHtml(subj.label)} • ` : ""}${go.grade}º ano • ${escapeHtml(topicName(go.topicId))}</div>`;
+  const b = document.createElement("button");
+  b.className = "big-btn reward-btn";
+  b.textContent = "Continuar";
+  b.onclick = () => {
+    if (pos.subj !== S.CURRENT_SUBJ) {
+      localStorage.setItem(SUBJ_KEY, pos.subj);
+      S.CURRENT_SUBJ = pos.subj as SubjectId;
+      S.PHASES = buildPhases(S.CURRENT_SUBJ);
+    }
+    if (go.track) S.CURRENT_TRACK = go.track;
+    startPhase(go);
+  };
+  card.appendChild(b);
+  box.appendChild(card);
+}
+
+/** Aparelho sem o código da família: o aluno pode digitar o código dado pelos pais e puxar o progresso. */
+function renderCloudJoin() {
+  const box = $("home-cloud");
+  box.innerHTML = "";
+  box.hidden = true;
+  if (S.ACTIVE.admin || cloud.familyCode()) return;
+  box.hidden = false;
+  box.innerHTML = `<div class="reward-card"><div class="reward-card-head"><span class="reward-icon">☁️</span><b>Já estudou em outro aparelho?</b></div>
+    <div class="muted reward-note">Digite o código da família (os pais encontram no Painel Pai&amp;Mãe → Sincronização) para continuar de onde parou.</div>
+    <div class="yt-input-row"><input id="home-family-code" placeholder="Código da família (32 caracteres)" autocomplete="off"><button id="home-family-go" class="big-btn">Entrar</button></div>
+    <p id="home-family-msg" class="muted" role="status"></p></div>`;
+  $("home-family-go").onclick = async () => {
+    const msg = $("home-family-msg");
+    msg.textContent = "Conectando…";
+    const err = await joinFamily(($("home-family-code") as HTMLInputElement).value);
+    if (err) { msg.textContent = err; return; }
+    fillProfileSelect();
+    renderHome();
+  };
 }

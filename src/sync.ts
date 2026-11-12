@@ -28,13 +28,28 @@ export function pushServerProgress(id: string, prog: Progress, allowReset = fals
 }
 
 /** Nuvem (Firestore): gravação com intervalo maior, para não gastar cota a cada resposta. */
+const cloudPending: Record<string, Progress> = {};
+function sendPending(id: string, keepalive: boolean) {
+  const prog = cloudPending[id];
+  if (!prog) return;
+  delete cloudPending[id];
+  cloud.cloudPut("progress", id, JSON.stringify(prog), prog.updatedAt ?? Date.now(), keepalive)
+    .then((ok) => { if (!ok) cloudPending[id] ??= prog; })
+    .catch(() => { cloudPending[id] ??= prog; }); // sem rede: fica pendente até a próxima gravação ou a volta da internet
+}
 export function cloudPushProgress(id: string, prog: Progress) {
   if (!cloud.familyCode()) return;
+  cloudPending[id] = prog;
   clearTimeout(S.cloudTimers[id]);
-  S.cloudTimers[id] = window.setTimeout(() => {
-    cloud.cloudPut("progress", id, JSON.stringify(prog), prog.updatedAt ?? Date.now()).catch(() => { /* sem rede: tenta na próxima gravação */ });
-  }, 4000);
+  S.cloudTimers[id] = window.setTimeout(() => sendPending(id, false), 4000);
 }
+/** Envia já o que está pendente (fim de fase, aba escondida/fechada, internet de volta): o aluno nunca recomeça do zero. */
+export function flushCloud(keepalive = true) {
+  for (const id of Object.keys(cloudPending)) { clearTimeout(S.cloudTimers[id]); sendPending(id, keepalive); }
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushCloud(true); });
+window.addEventListener("pagehide", () => flushCloud(true));
+window.addEventListener("online", () => flushCloud(false));
 
 export async function pullServerProgress(id: string): Promise<Progress | null> {
   try {
@@ -133,6 +148,7 @@ export async function joinFamily(raw: string): Promise<string> {
     const noStudy = S.REG.profiles.filter(p => !p.admin).every(p => { const x = loadProgress(p.id); return x.xp === 0 && !Object.keys(x.stars).length; });
     S.REG = noStudy ? remote : mergeRegistry(S.REG, remote);
     S.ACTIVE = S.REG.profiles.find(p => p.id === S.REG.activeId) ?? S.REG.profiles[0];
+    if (S.ACTIVE.admin) S.ACTIVE = S.REG.profiles.find(p => !p.admin) ?? S.ACTIVE; // quem entra pelo código é o aluno, não o painel dos pais
     S.REG.activeId = S.ACTIVE.id;
     saveRegistry(S.REG);
     S.P = loadProgress(S.ACTIVE.id);

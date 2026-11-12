@@ -23,9 +23,10 @@ export function newFamilyCode(): string {
 
 export interface CloudDoc { json: string; updatedAt: number }
 
-async function call(method: string, url: string, body?: unknown): Promise<Response> {
+async function call(method: string, url: string, body?: unknown, keepalive = false): Promise<Response> {
   return fetch(`${url}${url.includes("?") ? "&" : "?"}key=${API_KEY}`, {
     method,
+    keepalive, // deixa a gravação terminar mesmo se a aba for fechada
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -42,11 +43,11 @@ export async function cloudGet(coll: "registry" | "progress", id: string): Promi
   return { json: d.fields?.json?.stringValue ?? "", updatedAt: Number(d.fields?.updatedAt?.integerValue ?? 0) };
 }
 
-export async function cloudPut(coll: "registry" | "progress", id: string, json: string, updatedAt: number): Promise<boolean> {
+export async function cloudPut(coll: "registry" | "progress", id: string, json: string, updatedAt: number, keepalive = false): Promise<boolean> {
   const code = familyCode();
   if (!code) return false;
   const res = await call("PATCH", `${BASE}/${code}/${coll}/${encodeURIComponent(id)}`, {
     fields: { json: { stringValue: json }, updatedAt: { integerValue: String(Math.round(updatedAt)) } },
-  });
+  }, keepalive && json.length < 60000); // fetch keepalive tem limite de ~64 KB
   return res.ok;
 }
