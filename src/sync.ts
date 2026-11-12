@@ -105,6 +105,16 @@ export function pushRegistryToServer() {
 }
 
 /** Puxa da nuvem, funde com o que há aqui (nada se perde) e devolve o resultado para a nuvem. */
+const NO_AUTO_KEY = "shougaku_family_off_v1";
+/** Primeiro uso: cria o código da família sozinho, para o progresso ir ao banco sem depender de ninguém lembrar. Respeita "Desligar neste aparelho". */
+export function ensureFamily(): void {
+  if (cloud.familyCode()) return;
+  try { if (localStorage.getItem(NO_AUTO_KEY)) return; } catch { /* sem storage: tenta mesmo assim */ }
+  cloud.setFamilyCode(cloud.newFamilyCode());
+  S.cloudMsg = "Código criado automaticamente. Anote em Painel Pai&Mãe → Sincronização para usar em outros aparelhos.";
+  void cloudSyncAll();
+}
+
 export async function cloudSyncAll(): Promise<void> {
   if (!cloud.familyCode() || S.cloudBusy) return;
   S.cloudBusy = true;
@@ -141,6 +151,7 @@ export async function joinFamily(raw: string): Promise<string> {
   const code = raw.trim().toLowerCase();
   if (!cloud.validCode(code)) return "O código tem 32 letras/números (de 0 a 9 e a a f).";
   cloud.setFamilyCode(code);
+  try { localStorage.removeItem(NO_AUTO_KEY); } catch { /* ok */ }
   try {
     const doc = await cloud.cloudGet("registry", "main");
     if (!doc) { cloud.setFamilyCode(null); return "Código não encontrado. Confira com o aparelho que criou a família."; }
@@ -168,8 +179,9 @@ export function renderCloudPanel() {
   const line = (html: string) => { const p = document.createElement("p"); p.className = "muted"; p.innerHTML = html; box.appendChild(p); return p; };
   const btn = (label: string, fn: () => void | Promise<void>, cls = "ghost-btn") => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = () => { void fn(); }; box.appendChild(b); return b; };
   if (!code) {
-    line("Sem isto, cada aparelho começa do zero. Crie o código num aparelho e digite o mesmo código nos outros: perfis, estrelas, XP e histórico passam a ser os mesmos.");
+    line("O código é criado sozinho no primeiro estudo. Se desligou, crie de novo num aparelho e digite o mesmo código nos outros: perfis, estrelas, XP e histórico passam a ser os mesmos.");
     btn("☁️ Criar código da família (este aparelho)", async () => {
+      try { localStorage.removeItem(NO_AUTO_KEY); } catch { /* ok */ }
       cloud.setFamilyCode(cloud.newFamilyCode());
       S.cloudMsg = "Enviando…"; renderCloudPanel();
       await cloudSyncAll();
@@ -186,7 +198,7 @@ export function renderCloudPanel() {
   line(S.cloudMsg || "Pronto para sincronizar.");
   btn("🔄 Sincronizar agora", () => cloudSyncAll());
   btn("📋 Copiar código", async () => { try { await navigator.clipboard.writeText(code); S.cloudMsg = "Código copiado."; } catch { S.cloudMsg = "Não consegui copiar: selecione o código e copie."; } renderCloudPanel(); });
-  btn("⛔ Desligar neste aparelho", () => { cloud.setFamilyCode(null); S.cloudMsg = ""; renderCloudPanel(); }, "danger-btn");
+  btn("⛔ Desligar neste aparelho", () => { cloud.setFamilyCode(null); try { localStorage.setItem(NO_AUTO_KEY, "1"); } catch { /* ok */ } S.cloudMsg = ""; renderCloudPanel(); }, "danger-btn");
 }
 
 window.setTimeout(() => { void cloudSyncAll(); }, 900);
