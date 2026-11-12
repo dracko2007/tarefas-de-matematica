@@ -16,7 +16,7 @@ Marcação das evidências: **[testado]** = reproduzido rodando o app; **[códig
 sincronização entre aparelhos pelo Firestore (projeto `estudos-shougakkou-5779`, ver README).
 
 **Ainda em aberto**
-- Dividir `src/app.ts` (~4.400 linhas) por área, com testes (P3).
+- Dividir mais o `src/app.ts` (~4.400 linhas; só o áudio saiu para `src/audio.ts`): estado/armazenamento, lição, painel dos pais, câmera.
 - P1-3: trilhas paralelas (números / contas / tabuada) e teste de nivelamento.
 - P2-6: hospedar uma fonte japonesa (hoje usa a do sistema). P2-7: a voz do servidor local usa o endpoint não oficial
   `translate_tts` (no site a voz é a do aparelho).
