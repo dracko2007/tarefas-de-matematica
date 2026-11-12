@@ -583,7 +583,8 @@ export const MATH_TOPICS: Record<number, TopicDef[]> = Object.fromEntries(
   [1, 2, 3, 4, 5, 6].map((g) => {
     const stages = MATH_LADDER[g].map((_, s) => mathStageTopic(g, s));
     const firstMul = MATH_LADDER[g].findIndex((st) => st.ops.includes("mul"));
-    const cut = firstMul < 0 ? stages.length : firstMul;
+    // 2º ano: a tabuada vem logo após a 1ª fase de contas, não atrás de 300 questões de números grandes
+    const cut = g === 2 ? 1 : firstMul < 0 ? stages.length : firstMul;
     return [g, [...(NUMEROS_TOPICS[g] ?? []), ...stages.slice(0, cut), ...(TABUADA_TOPICS[g] ?? []), ...stages.slice(cut)]];
   })
 );

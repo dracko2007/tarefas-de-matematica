@@ -586,12 +586,13 @@ describe("currículo — toda fase ensina antes de exercitar", () => {
 });
 
 describe("ids de fase estáveis e migração do progresso antigo", () => {
-  test("cada série começa pelos números e a tabuada vem antes da 1ª fase com × e ÷", () => {
+  test("cada série começa pelos números e a tabuada vem cedo e antes da 1ª fase com × e ÷", () => {
     const g2 = buildPhases("math", 1).filter((p) => p.grade === 2).map((p) => p.topicId);
     const tab = g2.indexOf(TABUADA_DO[2].id);
     assert.equal(g2[0], "m2_num_centenas");
-    assert.ok(tab > g2.indexOf("g2-n2"), "tabuada antes das contas + e −");
-    assert.ok(tab < g2.indexOf("g2-n3"), "tabuada depois da fase que mistura × e ÷");
+    assert.ok(tab > g2.indexOf("g2-n1"), "tabuada depois da 1ª fase de contas + e −");
+    assert.ok(tab < g2.indexOf("g2-n2"), "tabuada não fica atrás das contas de 5 dígitos");
+    assert.ok(tab < g2.indexOf("g2-n3"), "tabuada antes da fase que mistura × e ÷");
   });
   test("o id posicional antigo vira o id do tópico, sem perder o nível", () => {
     assert.equal(migratePhaseKey("g1-f1"), "g1-n1");
