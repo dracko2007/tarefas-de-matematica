@@ -117,6 +117,9 @@
       <div id="pin-confirm-wrap">
         <input id="pin-confirm" type="password" inputmode="numeric" maxlength="8" placeholder="Repita o PIN">
       </div>
+      <div id="pin-recovery-wrap" hidden>
+        <input id="pin-recovery" type="password" maxlength="40" autocomplete="off" placeholder="Palavra de recuperação">
+      </div>
       <div id="pin-msg" class="bad-msg" role="alert"></div>
       <div class="home-row">
         <button id="btn-pin-go" class="big-btn">Entrar</button>
@@ -147,7 +150,7 @@
     <div class="yt-controls">
       <div id="yt-presets" class="yt-presets"></div>
       <p id="yt-empty-note" class="muted" hidden>Nenhum vídeo liberado ainda. Peça para o Pai&amp;Mãe cadastrar um no painel.</p>
-      <div id="yt-search-row" class="yt-input-row">
+      <div id="yt-search-row" class="yt-input-row" hidden>
         <input id="yt-url-input" type="search" inputmode="search" enterkeyhint="search" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="Digite o que quer buscar no YouTube...">
         <button id="btn-load-yt" class="ghost-btn">Buscar no YouTube</button>
       </div>

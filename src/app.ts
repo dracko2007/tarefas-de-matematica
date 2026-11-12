@@ -64,7 +64,7 @@ interface ProfAssessmentRecord {
 interface LegacyProfState { topicIndex?: number; difficulty?: number; streak?: number; level?: number; earnedCap?: number }
 export interface ProfileMeta { id: string; name: string; admin?: boolean; color: string; age?: number; birth?: string }
 interface YtVideo { id: string; label: string }
-interface Registry { profiles: ProfileMeta[]; activeId: string; pinHash?: string; goals?: Record<string, number>; autoGoals?: Record<string, boolean>; ytAllowed?: YtVideo[] }
+interface Registry { profiles: ProfileMeta[]; activeId: string; pinHash?: string; recoveryHash?: string; goals?: Record<string, number>; autoGoals?: Record<string, boolean>; ytAllowed?: YtVideo[] }
 // vídeos verificados (oEmbed) que vêm liberados de fábrica
 const YT_SEED: YtVideo[] = [
   { id: "MEmU-VGM62M", label: "🐰 Turma da Mônica — maratona" },
@@ -728,6 +728,11 @@ function cleanupAll() {
 }
 
 /* seletor de aluno no topo (popover de avatares) + gerenciar perfis */
+/** Criar, excluir e editar perfis é coisa de Pai&Mãe: pede o PIN (o painel aberto já passou por ele). */
+function openProfilesManager() {
+  const open = () => { renderProfiles(); show("screen-profiles"); };
+  if (ACTIVE.admin) open(); else gateAdmin(open);
+}
 function closeProfileSwitcher() {
   const menu = $("profile-switcher-menu");
   const btn = $("profile-switcher-btn");
@@ -766,7 +771,7 @@ function fillProfileSelect() {
   manageItem.type = "button";
   manageItem.className = "psw-item psw-manage";
   manageItem.innerHTML = `<span class="psw-item-avatar psw-item-avatar-plain">⚙</span><span class="psw-item-info"><b>Gerenciar perfis</b></span>`;
-  manageItem.onclick = () => { closeProfileSwitcher(); renderProfiles(); show("screen-profiles"); };
+  manageItem.onclick = () => { closeProfileSwitcher(); openProfilesManager(); };
   menu.appendChild(manageItem);
 }
 $("profile-switcher-btn").onclick = (ev) => {
@@ -782,7 +787,7 @@ document.addEventListener("click", (ev) => {
   if (switcher && !switcher.contains(ev.target as Node)) closeProfileSwitcher();
 });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeProfileSwitcher(); });
-$("btn-manage-profiles").onclick = () => { renderProfiles(); show("screen-profiles"); };
+$("btn-manage-profiles").onclick = () => openProfilesManager();
 $("btn-sound").onclick = () => {
   soundOn = !soundOn;
   localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0");
@@ -837,7 +842,7 @@ function ytAllowed(): YtVideo[] {
 function loadYtVideo(id: string) {
   currentYtVideoId = id;
   const iframe = $("yt-player") as HTMLIFrameElement | null;
-  if (iframe) iframe.src = `https://www.youtube.com/embed/${id}?autoplay=1&rel=0`;
+  if (iframe) iframe.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
   renderYtChoices();
 }
 function renderYtChoices() {
@@ -852,7 +857,7 @@ function renderYtChoices() {
     box.appendChild(b);
   }
   $("yt-empty-note").hidden = list.length > 0;
-  $("yt-search-row").hidden = false;
+  $("yt-search-row").hidden = true; // só vídeos liberados pelo Pai&Mãe
   $("yt-file-warning").hidden = window.location.protocol !== "file:";
 }
 
@@ -923,9 +928,7 @@ $("btn-load-yt").onclick = () => {
     inp.value = "";
     return;
   }
-  // Resultados de busca não podem ser exibidos em iframe: o YouTube bloqueia
-  // a página de resultados com X-Frame-Options. Abrimos a busca oficial.
-  window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(value)}`, "_blank", "noopener,noreferrer");
+  inp.placeholder = "Esse vídeo não foi liberado pelo Pai&Mãe";
   inp.value = "";
 };
 $("btn-smart").onclick = () => startSmartPractice();
@@ -3305,7 +3308,7 @@ function switchProfile(id: string) {
 }
 
 /* portão do painel: define o PIN no 1º acesso, depois pede sempre */
-let pinMode: "setup" | "unlock" | "change" = "unlock";
+let pinMode: "setup" | "unlock" | "change" | "recover" = "unlock";
 let pinCallback: (() => void) | null = null;
 function gateAdmin(cb: () => void) {
   pinMode = REG.pinHash ? "unlock" : "setup";
@@ -3313,6 +3316,14 @@ function gateAdmin(cb: () => void) {
   preparePinScreen();
   show("screen-pin");
 }
+/** "Esqueceu o PIN?": só quem sabe a palavra de recuperação (criada junto com o PIN) redefine. */
+function startPinRecovery() {
+  pinMode = "recover";
+  pinCallback = null;
+  preparePinScreen();
+  show("screen-pin");
+}
+/** Painel já aberto (PIN conhecido): trocar o PIN. */
 function forcePinSetup() {
   pinMode = "change";
   pinCallback = null;
@@ -3321,18 +3332,25 @@ function forcePinSetup() {
 }
 function preparePinScreen() {
   $("pin-title").textContent = pinMode === "unlock" ? "Painel Pai&Mãe — digite o PIN"
+    : pinMode === "recover" ? "Digite a palavra de recuperação"
     : pinMode === "change" ? "Defina um novo PIN" : "Crie um PIN para o Painel Pai&Mãe";
+  const recWrap = $("pin-recovery-wrap");
+  const recInput = $("pin-recovery") as HTMLInputElement;
+  recWrap.hidden = pinMode === "unlock";
+  recInput.value = "";
+  recInput.placeholder = pinMode === "recover" ? "Palavra de recuperação" : "Crie uma palavra de recuperação (para quem esquecer o PIN)";
+  ($("pin-input") as HTMLInputElement).hidden = pinMode === "recover";
   $("pin-msg").textContent = "";
   const pinInput = $("pin-input") as HTMLInputElement;
   const pinConf = $("pin-confirm") as HTMLInputElement;
   pinInput.value = "";
   const conf = $("pin-confirm-wrap");
-  conf.hidden = pinMode === "unlock";
+  conf.hidden = pinMode === "unlock" || pinMode === "recover";
   if (!conf.hidden) pinConf.value = "";
   $("btn-pin-go").textContent = pinMode === "unlock" ? "Entrar" : "Salvar PIN";
 
   const forgotBtn = $("btn-pin-forgot");
-  if (forgotBtn) forgotBtn.hidden = pinMode === "setup" || pinMode === "change";
+  if (forgotBtn) forgotBtn.hidden = pinMode !== "unlock";
 
   pinInput.onkeydown = (e) => {
     if (e.key === "Enter") {
@@ -3355,7 +3373,7 @@ $("btn-pin-cancel").onclick = () => {
   ACTIVE.admin ? (renderParent(), show("screen-parent")) : (renderHome(), show("screen-home"));
 };
 const btnForgot = $("btn-pin-forgot");
-if (btnForgot) btnForgot.onclick = () => forcePinSetup();
+if (btnForgot) btnForgot.onclick = () => startPinRecovery();
 
 $("btn-pin-go").onclick = async () => {
   const pinInp = $("pin-input") as HTMLInputElement;
@@ -3363,6 +3381,19 @@ $("btn-pin-go").onclick = async () => {
   const v = pinInp.value.trim();
   const msg = $("pin-msg");
   msg.textContent = "";
+  const recWord = ($("pin-recovery") as HTMLInputElement).value.trim().toLowerCase();
+
+  if (pinMode === "recover") {
+    if (!REG.recoveryHash) {
+      msg.textContent = "Este PIN foi criado sem palavra de recuperação. Para redefinir, apague os dados do site no navegador (o progresso local será perdido).";
+      return;
+    }
+    if ((await sha256Hex(`rec:${recWord}`)) !== REG.recoveryHash) { msg.textContent = "Palavra de recuperação incorreta."; return; }
+    pinMode = "change";
+    preparePinScreen();
+    $("pin-msg").textContent = "Certo! Agora defina o novo PIN e uma nova palavra de recuperação.";
+    return;
+  }
 
   if (!/^\d{4,8}$/.test(v)) {
     msg.textContent = "O PIN deve conter apenas números, entre 4 e 8 dígitos (ex: 1234).";
@@ -3401,7 +3432,12 @@ $("btn-pin-go").onclick = async () => {
       return;
     }
 
+    if (recWord.length < 3) {
+      msg.textContent = "Crie também uma palavra de recuperação (mínimo 3 letras): ela é o único jeito de redefinir o PIN.";
+      return;
+    }
     REG.pinHash = await sha256Hex(v);
+    REG.recoveryHash = await sha256Hex(`rec:${recWord}`);
     saveActiveMeta();
     pinMode = "unlock";
     msg.textContent = "";
@@ -3485,7 +3521,7 @@ function renderProfiles() {
        <button class="danger-btn del-btn" data-del-for="${pr.id}">Excluir perfil</button>`;
     card.innerHTML = `<div class="avatar">${pr.admin ? "P&M" : pr.name.slice(0, 2).toUpperCase()}</div>
       <b>${pr.name}</b><div class="sub">${pr.admin ? "administração" : `${kp.xp} XP • ${Object.values(kp.stars).filter(s => s > 0).length} fases`}</div>${birthField}`;
-    card.onclick = () => { if (pr.admin && REG.pinHash) gateAdmin(() => switchProfile(pr.id)); else switchProfile(pr.id); };
+    card.onclick = () => { if (pr.admin) gateAdmin(() => switchProfile(pr.id)); else switchProfile(pr.id); };
     list.appendChild(card);
   }
   for (const inp of list.querySelectorAll<HTMLInputElement>("input[data-birth-for]")) {
