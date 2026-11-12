@@ -934,9 +934,10 @@ const TRIPLES: ReadonlyArray<readonly [number, number, number]> = [
 function g9t2(r: Rnd, level: number): BankExercise {
   const t = tierOf(level);
   const tr = pick(r, TRIPLES);
-  const a = tr[0];
-  const b = tr[1];
-  const c = tr[2];
+  const k = ri(r, 1, 3); // o mesmo terno ampliado (3-4-5, 6-8-10, 9-12-15…)
+  const a = tr[0] * k;
+  const b = tr[1] * k;
+  const c = tr[2] * k;
 
   if (t === 1) {
     return mk(
@@ -2092,7 +2093,7 @@ function x12t3a(r: Rnd, level: number): BankExercise {
   const res = fact(w.length);
   return mk(
     r,
-    `Quantos anagramas tem a palavra ${w}? (todas as letras são diferentes)`,
+    `Quantos anagramas tem a palavra ${w} (${w.length} letras, todas diferentes)?`,
     fi(res),
     [fi(w.length * w.length), fi(res / w.length), fi(res + w.length), fi(ipow(2, w.length))],
     [`A palavra tem ${w.length} letras diferentes: são ${w.length}! anagramas.`, `${w.length}! = ${fi(res)}.`]
@@ -2146,6 +2147,118 @@ function x11t1b(r: Rnd, level: number): BankExercise {
   );
 }
 
+function x8t3a(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 1) return g8t3(r, level);
+  const a = ri(r, 1, 9), b = ri(r, 1, 9), tot = a + b;
+  return mk(
+    r,
+    `Uma urna tem ${a} bolas vermelhas e ${b} azuis. Sorteando 1 bola, qual é a probabilidade de ela ser vermelha?`,
+    ff(a, tot),
+    [ff(b, tot), ff(a, b), ff(1, tot), ff(a, tot + 1), ff(tot, a)],
+    ["Probabilidade = casos favoráveis ÷ casos possíveis.", `Há ${a} vermelhas em ${tot} bolas: ${ff(a, tot)}.`]
+  );
+}
+function x8t3b(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 1) return g8t3(r, level);
+  const k = ri(r, 1, 4);
+  return mk(
+    r,
+    `Ao lançar um dado comum de 6 faces, qual é a probabilidade de sair um número maior que ${k}?`,
+    ff(6 - k, 6),
+    [ff(k, 6), ff(1, 6), ff(6 - k, 5), ff(7 - k, 6)],
+    ["Conte as faces maiores que " + k + ".", `São ${6 - k} faces em 6: ${ff(6 - k, 6)}.`]
+  );
+}
+function x10t2a(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 1) return g10t2(r, level);
+  if (ri(r, 0, 1) === 0) {
+    const m = ri(r, 2, 15);
+    return mk(
+      r,
+      `Em um triângulo retângulo, um ângulo mede 30° e a hipotenusa mede ${2 * m} cm. Quanto mede o cateto oposto a esse ângulo?`,
+      un(m, "cm"),
+      [un(2 * m, "cm"), un(m + 2, "cm"), un(4 * m, "cm"), un(3 * m, "cm")],
+      ["sen 30° = 1/2 = cateto oposto ÷ hipotenusa.", `cateto oposto = ${fi(2 * m)} × 1/2 = ${fi(m)} cm.`]
+    );
+  }
+  const k = ri(r, 2, 20);
+  return mk(
+    r,
+    `Em um triângulo retângulo, um ângulo mede 45° e o cateto adjacente mede ${k} cm. Quanto mede o cateto oposto a esse ângulo?`,
+    un(k, "cm"),
+    [un(2 * k, "cm"), un(k + 1, "cm"), un(k * k, "cm"), un(k - 1, "cm")],
+    ["tg 45° = 1 = cateto oposto ÷ cateto adjacente.", `Então os dois catetos são iguais: ${fi(k)} cm.`]
+  );
+}
+const BASES_EXTRA = [4, 6, 7, 10];
+function x11t0a(r: Rnd, level: number): BankExercise {
+  const t = tierOf(level);
+  if (t === 1) {
+    if (ri(r, 0, 1) === 0) {
+      const b = pick(r, BASES_EXTRA), x = ri(r, 2, b === 4 ? 4 : 3), n = ipow(b, x);
+      return mk(
+        r,
+        `Resolva a equação exponencial ${b}^x = ${fi(n)}.`,
+        fi(x),
+        [fi(n / b), fi(x + 1), fi(n - b), fi(b * x), fi(n)],
+        [`Escreva ${fi(n)} como potência de ${b}: ${fi(n)} = ${b}^${fi(x)}.`, `Bases iguais, expoentes iguais: x = ${fi(x)}.`]
+      );
+    }
+    const b = ri(r, 2, 9), x = ri(r, 2, 4), n = ipow(b, x);
+    return mk(
+      r,
+      `Calcule ${b}^${x}.`,
+      fi(n),
+      [fi(b * x), fi(n + b), fi(n - b), fi(ipow(b, x + 1))],
+      [`${b}^${x} significa ${b} multiplicado por ele mesmo ${x} vezes.`, `${Array(x).fill(b).join(" × ")} = ${fi(n)}.`]
+    );
+  }
+  if (t === 2) {
+    const b = pick(r, BASES_EXTRA), x = ri(r, 1, b === 4 ? 4 : 3), n = ipow(b, x);
+    return mk(
+      r,
+      `Calcule log${b}(${fi(n)}).`,
+      fi(x),
+      [fi(n / b), fi(x + 1), fi(b), fi(n), fi(x * b)],
+      [`log${b}(${fi(n)}) pergunta: ${b} elevado a quanto dá ${fi(n)}?`, `${b}^${fi(x)} = ${fi(n)}, então o logaritmo vale ${fi(x)}.`]
+    );
+  }
+  return g11t0(r, level);
+}
+function x11t1c(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 3) return g11t1(r, level);
+  const k = ri(r, 1, 9);
+  return mk(
+    r,
+    `Um triângulo tem lados de ${3 * k} cm, ${4 * k} cm e ${5 * k} cm. Quanto mede o maior ângulo desse triângulo?`,
+    deg(90),
+    [deg(60), deg(120), deg(45), deg(150)],
+    ["O maior ângulo fica oposto ao maior lado; use a lei dos cossenos.", `cos = (${fi(9 * k * k)} + ${fi(16 * k * k)} - ${fi(25 * k * k)}) ÷ (2 × ${3 * k} × ${4 * k}) = 0.`, "O ângulo de cosseno 0 mede 90°."]
+  );
+}
+function x12t1a(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 3) return g12t1(r, level);
+  if (ri(r, 0, 1) === 0) {
+    const k = ri(r, 1, 6);
+    return mk(
+      r,
+      `Calcule a integral definida ∫ de 0 a ${k} de 4x³ dx.`,
+      fi(ipow(k, 4)),
+      [fi(4 * ipow(k, 4)), fi(ipow(k, 3)), fi(ipow(k, 4) + 1), fi(4 * ipow(k, 3))],
+      ["Uma primitiva de 4x³ é x⁴.", `x⁴ de 0 a ${k} vale ${k}⁴ − 0 = ${fi(ipow(k, 4))}.`]
+    );
+  }
+  const p = ri(r, 0, 2), q = p + ri(r, 1, 3);
+  const res = ipow(q, 3) - ipow(p, 3) + (q * q - p * p);
+  return mk(
+    r,
+    `Calcule a integral definida ∫ de ${p} a ${q} de (3x² + 2x) dx.`,
+    fi(res),
+    [fi(res + 1), fi(ipow(q, 3) - ipow(p, 3)), fi(q * q - p * p), fi(res - 2)],
+    ["Uma primitiva de 3x² + 2x é x³ + x².", `(${q}³ + ${q}²) − (${p}³ + ${p}²) = ${fi(ipow(q, 3) + q * q)} − ${fi(ipow(p, 3) + p * p)} = ${fi(res)}.`]
+  );
+}
+
 /* ------------------------------------------------------------------ *
  * Registro
  * ------------------------------------------------------------------ */
@@ -2158,21 +2271,21 @@ export const SEC_GENERATORS: Record<string, BankGen> = {
   g8t0,
   g8t1,
   g8t2,
-  g8t3,
+  g8t3: widen(g8t3, [x8t3a, x8t3b]),
   g9t0,
   g9t1,
   g9t2,
   g9t3,
   g10t0,
   g10t1,
-  g10t2,
+  g10t2: widen(g10t2, [x10t2a]),
   g10t3,
-  g11t0,
-  g11t1: widen(g11t1, [x11t1a, x11t1b]),
+  g11t0: widen(g11t0, [x11t0a, x11t0a]),
+  g11t1: widen(g11t1, [x11t1a, x11t1b, x11t1c]),
   g11t2,
   g11t3,
   g12t0,
-  g12t1,
+  g12t1: widen(g12t1, [x12t1a]),
   g12t2,
   g12t3: widen(g12t3, [x12t3a, x12t3b, x12t3c])
 };

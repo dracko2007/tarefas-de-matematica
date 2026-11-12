@@ -26,6 +26,7 @@ interface DayState {
   errorsToday: number; minutesToday: number; goalMet: boolean; ytLeft: number; // ytLeft em segundos
   secondsToday?: number;   // tempo de estudo do dia em segundos (minutesToday sai daqui)
   xpTraining?: number;     // XP de treino/reforço já pago hoje (tem teto diário)
+  topicRuns?: Record<string, number>; // quantas vezes o tópico foi treinado hoje (cada repetição paga menos)
 }
 export interface Progress {
   xp: number;                              // XP efetivo (banca de prêmios)
@@ -176,7 +177,7 @@ function normalizeDay(d: Partial<DayState> | undefined): DayState {
   return {
     key: d?.key ?? todayKey(), xpToday: d?.xpToday ?? 0,
     errorsToday: d?.errorsToday ?? 0, minutesToday: d?.minutesToday ?? 0,
-    secondsToday: d?.secondsToday ?? (d?.minutesToday ?? 0) * 60, xpTraining: d?.xpTraining ?? 0, goalMet: !!d?.goalMet, ytLeft: d?.ytLeft ?? 0,
+    secondsToday: d?.secondsToday ?? (d?.minutesToday ?? 0) * 60, xpTraining: d?.xpTraining ?? 0, topicRuns: d?.topicRuns ?? {}, goalMet: !!d?.goalMet, ytLeft: d?.ytLeft ?? 0,
   };
 }
 function emptyProgress(): Progress {
@@ -411,9 +412,15 @@ function dailyGoal(): number {
  *  sem ele dava para "fabricar" celular repetindo a tabuada do 1. A 1ª conquista de uma fase não tem teto. */
 const TRAINING_XP_CAP = 200;
 /** Devolve o XP realmente creditado (pode ser menor que `n` por causa do teto). */
-function addXp(n: number, source: "fase" | "treino" = "fase"): number {
+function addXp(n: number, source: "fase" | "treino" = "fase", topicKey?: string): number {
   if (ACTIVE.admin || n <= 0) return 0;
   if (source === "treino") {
+    if (topicKey) {
+      // retorno decrescente: 1ª vez do dia 100%, 2ª 50%, 3ª em diante 25%
+      const runs = (P.day.topicRuns ??= {})[topicKey] ?? 0;
+      P.day.topicRuns[topicKey] = runs + 1;
+      n = Math.round(n * Math.max(0.25, 1 / 2 ** runs));
+    }
     n = Math.min(n, Math.max(0, TRAINING_XP_CAP - (P.day.xpTraining ?? 0)));
     P.day.xpTraining = (P.day.xpTraining ?? 0) + n;
   }
@@ -2033,11 +2040,11 @@ function finishLesson(failed: boolean) {
     if (!failed) P.bestTime[id] = Math.min(P.bestTime[id] ?? Infinity, totalTime);
     if (previousStars < 3) {
       wantedXp = Math.round(baseGain * tierMult);
-      grantedXp = addXp(wantedXp, previousStars > 0 ? "treino" : "fase"); // refazer fase conquistada = treino
+      grantedXp = addXp(wantedXp, previousStars > 0 ? "treino" : "fase", L.phase.topicId); // refazer fase conquistada = treino
     }
   } else {
     wantedXp = Math.round(L.firstTryCorrect * 8 * tierMult);
-    grantedXp = addXp(wantedXp, "treino");
+    grantedXp = addXp(wantedXp, "treino", L.practiceTopicId ?? undefined);
   }
 
   const donePhase = L.phase;
@@ -2138,7 +2145,7 @@ function finishLesson(failed: boolean) {
   const avg = L.times.length ? totalTime / L.times.length : 0;
   const goalNote = !ACTIVE.admin && P.day.goalMet ? `<div class="stat-line good"><span>Meta do dia</span><b>✔ Batida! YouTube liberado</b></div>` : "";
   const capNote = grantedXp < wantedXp && !ACTIVE.admin
-    ? `<div class="stat-line"><span>XP de treino</span><b>Limite de hoje atingido (${TRAINING_XP_CAP} XP)</b></div>` : "";
+    ? `<div class="stat-line"><span>XP de treino</span><b>Reduzido: repetição do tópico ou limite diário (${TRAINING_XP_CAP} XP)</b></div>` : "";
   const focusNote = FOCUS_DISTRACTIONS_COUNT > 0 
     ? `<div class="stat-line"><span>Distrações na lição</span><b>${FOCUS_DISTRACTIONS_COUNT} aviso(s)</b></div>`
     : "";

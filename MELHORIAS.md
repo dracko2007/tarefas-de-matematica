@@ -12,14 +12,12 @@ Marcação das evidências: **[testado]** = reproduzido rodando o app; **[códig
 
 ## Estado em 2026-11-13
 
-**Feito:** todos os P0; P1-1 a P1-7; P2-1 a P2-8 (exceto os pontos abaixo); P3 (exceto a divisão de `app.ts`);
+**Feito:** todos os P0; retorno decrescente de XP (100% / 50% / 25% por repetição no dia); todo tópico do 1º ao 12º ano com ≥ 12 questões por nível; P1-1 a P1-7; P2-1 a P2-8 (exceto os pontos abaixo); P3 (exceto a divisão de `app.ts`);
 sincronização entre aparelhos pelo Firestore (projeto `estudos-shougakkou-5779`, ver README).
 
 **Ainda em aberto**
 - Dividir `src/app.ts` (~4.400 linhas) por área, com testes (P3).
 - P1-3: trilhas paralelas (números / contas / tabuada) e teste de nivelamento.
-- P1-6: retorno decrescente por tópico repetido.
-- P1-5: 8 combinações do 7º–12º ano com 7–10 variações; 1º–6º ano já tem ≥ 12 por nível.
 - P2-6: hospedar uma fonte japonesa (hoje usa a do sistema). P2-7: a voz do servidor local usa o endpoint não oficial
   `translate_tts` (no site a voz é a do aparelho).
 - Nuvem: o código da família é a única credencial (quem o tem vê e altera o progresso); trocar por login se isso incomodar.

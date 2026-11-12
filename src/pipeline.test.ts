@@ -734,8 +734,8 @@ describe("matemática — contas dentro do que cada série estuda", () => {
 
 describe("Professor Virtual — sessão sem questão repetida", () => {
   const strip = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  test("1º ao 6º ano: sessão de 12 completa, sem repetir enunciado, em todo tópico e nível", () => {
-    for (let grade = 1; grade <= 6; grade++) {
+  test("1º ao 12º ano: sessão de 12 completa, sem repetir enunciado, em todo tópico e nível", () => {
+    for (let grade = 1; grade <= 12; grade++) {
       for (let topic = 0; topic < 4; topic++) {
         for (const level of [1, 2, 3]) {
           for (const seed of [1, 2, 3]) {
