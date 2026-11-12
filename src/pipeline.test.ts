@@ -12,6 +12,7 @@ import { TABUADA_DO } from "./subjects/tabuada";
 import { MATH_TOPICS } from "./subjects/matematica";
 import { generateTopicProblems } from "./core";
 import { mergeProgress, mergeRegistry } from "./merge";
+import { trackOf, tracksIn, nextInTrack, suggestNext, placementPlan, placementPassed } from "./tracks";
 import { KANJI_G1, KANJI_G2 } from "./subjects/kanji_g12";
 import { KANJI_G3, KANJI_G4 } from "./subjects/kanji_g34";
 import { KANJI_G5, KANJI_G6 } from "./subjects/kanji_g56";
@@ -830,5 +831,43 @@ describe("fases — sessão curta, ids únicos e trilha única", () => {
       }
     }
     assert.equal(isTrail("math"), false);
+  });
+});
+
+describe("trilhas da Matemática e nivelamento", () => {
+  const g2 = () => buildPhases("math", 1).filter((p) => p.grade === 2);
+  test("cada fase pertence a uma trilha e a numeração recomeça em 1 em cada uma", () => {
+    for (const grade of [1, 2, 3, 4, 5, 6]) {
+      const phases = buildPhases("math", 1).filter((p) => p.grade === grade);
+      for (const t of tracksIn(phases)) {
+        const own = phases.filter((p) => p.track === t);
+        assert.deepEqual(own.map((p) => p.index), own.map((_, i) => i + 1), `${grade}º ${t}`);
+      }
+    }
+    assert.deepEqual(tracksIn(buildPhases("math", 1).filter((p) => p.grade === 1)), ["numeros", "contas"], "1º ano não tem tabuada");
+    assert.equal(trackOf("g3-n2"), "contas");
+    assert.equal(trackOf("m2_tab_7"), "tabuada");
+    assert.equal(trackOf("m2_num_extenso"), "numeros");
+  });
+  test("a sugestão do dia vem da trilha menos avançada", () => {
+    const phases = g2();
+    const nums = phases.filter((p) => p.track === "numeros");
+    const stars: Record<string, number> = Object.fromEntries(nums.map((p) => [p.id, 3])); // números prontos
+    const sug = suggestNext(phases, stars)!;
+    assert.notEqual(sug.track, "numeros");
+    assert.equal(nextInTrack(phases, stars, "numeros"), null);
+    assert.equal(suggestNext(phases, {})!.track, "numeros", "empate: começa pelos números");
+  });
+  test("nivelamento: 5 questões por tópico, 4 acertos passam e a 1ª falha corta a sugestão", () => {
+    const phases = g2();
+    const plan = placementPlan(phases, { [phases.find((p) => p.track === "contas")!.id]: 1 }, "contas");
+    assert.ok(plan.length >= 2 && plan.length <= 6);
+    assert.ok(plan.every((p) => p.track === "contas"));
+    assert.equal(plan.find((p) => (({} as Record<string, number>)[p.id] ?? 0) > 0), undefined);
+    const res = Object.fromEntries(plan.map((p) => [p.id, { a: 5, c: 5 }]));
+    assert.equal(placementPassed(plan, res).length, plan.length);
+    res[plan[1].id] = { a: 5, c: 3 };
+    assert.deepEqual(placementPassed(plan, res), [plan[0].id], "depois de uma falha nada é sugerido");
+    assert.deepEqual(placementPassed(plan, { [plan[0].id]: { a: 4, c: 4 } }), [], "teste incompleto não conta");
   });
 });

@@ -8,6 +8,7 @@ import type { ProfessorContext, ProfessorFetch, ProfessorStatus, AnswerLog, Asse
 import type { SpeechRecognizer } from "./speechModule";
 
 export interface State {
+  CURRENT_TRACK: string;
   REG: Registry;
   ACTIVE: ProfileMeta;
   P: Progress;

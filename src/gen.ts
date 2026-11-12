@@ -1,6 +1,7 @@
 // gen.ts — registro das matérias, montagem das fases (id da fase = id do tópico), voz (TTS) e analytics
 import { type GradeTopics, type Lesson, type Phase, type Problem, type TopicDef, deferred, generateTopicProblems } from "./core";
 import { speechSegments, type SpeechSegment } from "./speech";
+import { trackOf } from "./tracks";
 import { MATH_TOPICS } from "./subjects/matematica";
 import { KOKU_TOPICS } from "./subjects/kokugo";
 import { PORT_TOPICS } from "./subjects/portugues";
@@ -181,14 +182,18 @@ export function buildPhases(subject: SubjectId, tier = 1): Phase[] {
     const topics = getTopicsForGrade(def.topics, grade, tier);
     // trilha única: a numeração continua de onde a parte anterior terminou
     let offset = 0;
+    const perTrack: Record<string, number> = {}; // Matemática: cada trilha numera as suas fases (1, 2, 3…)
     if (isTrail(subject)) for (let t = 1; t < tier; t++) offset += getTopicsForGrade(def.topics, grade, t).length;
     topics.forEach((topic, p) => {
+      const track = isTrail(subject) ? undefined : trackOf(topic.id);
+      const index = track ? (perTrack[track] = (perTrack[track] ?? 0) + 1) : p + 1 + offset;
       // O id da fase é o id do tópico: inserir um tópico novo no currículo não
       // desloca as estrelas das fases seguintes (o id posicional deslocava).
       phases.push({
         id: tier > 1 ? `${topic.id}_t${tier}` : topic.id,
         grade,
-        index: p + 1 + offset,
+        index,
+        track,
         topicId: topic.id,
         problems: [],      // geradas sob demanda em ensureProblems()
         qpp: sessionSize(subject, grade),

@@ -167,6 +167,12 @@ export function renderParent() {
         <span class="muted" data-redeem-msg></span>
         ${(kp.redemptions ?? []).length ? `<details><summary>Histórico de resgates</summary>${(kp.redemptions ?? []).slice(0, 8).map(x => `<div>${new Date(x.ts).toLocaleString("pt-BR")} — ${x.min} min</div>`).join("")}</details>` : ""}
       </div>
+      ${kp.placement?.passed?.length ? `<div class="redeem-row" style="margin:8px 0;padding:10px;border-radius:10px;background:#fff9db;border:1px solid #ffe066">
+        🎯 <b>Nivelamento</b> (${new Date(kp.placement.ts).toLocaleDateString("pt-BR")}, ${kp.placement.grade}º ano): ${kid.name ? escapeHtml(kid.name) : ""} foi bem em ${kp.placement.passed.length} de ${kp.placement.tested} tópicos e sugere pular:
+        <ul style="margin:6px 0">${kp.placement.passed.map(id => `<li>${escapeHtml(topicName(id))}</li>`).join("")}</ul>
+        <button class="big-btn" data-placement-accept="${kid.id}">Aceitar (dá 2★ nessas fases)</button>
+        <button class="ghost-btn" data-placement-ignore="${kid.id}">Ignorar</button>
+      </div>` : ""}
       <canvas class="kid-chart"></canvas>
       <div class="evo-row">Evolução (7 dias):<span class="evo-bars">${bars}</span></div>
       
@@ -242,6 +248,18 @@ export function renderParent() {
         renderParent();
       };
     }
+    const acceptBtn = card.querySelector<HTMLButtonElement>("button[data-placement-accept]");
+    if (acceptBtn) {
+      acceptBtn.onclick = () => {
+        for (const id of kp.placement?.passed ?? []) kp.stars[id] = Math.max(kp.stars[id] ?? 0, 2); // 2★: libera a próxima; a criança ainda pode buscar o 3★
+        kp.placement = undefined;
+        kp.updatedAt = Date.now();
+        saveKidProgress(kid.id, kp);
+        renderParent();
+      };
+    }
+    const ignoreBtn = card.querySelector<HTMLButtonElement>("button[data-placement-ignore]");
+    if (ignoreBtn) ignoreBtn.onclick = () => { kp.placement = undefined; kp.updatedAt = Date.now(); saveKidProgress(kid.id, kp); renderParent(); };
     const unlockChk = card.querySelector<HTMLInputElement>("input[data-unlock-kid]");
     if (unlockChk) {
       unlockChk.onchange = () => {

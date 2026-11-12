@@ -47,6 +47,7 @@ export interface Phase {
   qpp: number;   // alvo de questões antes de gerar; total real depois
   problems: Problem[];
   tier: number;  // 1 = Fundamentos, 2 = Desafio, 3 = Mestre
+  track?: "numeros" | "contas" | "tabuada"; // só na Matemática; `index` conta dentro da trilha
   topic?: TopicDef;   // guardado para gerar as questões sob demanda
   qppTarget?: number; // alvo original, preservado quando qpp vira o total real
 }

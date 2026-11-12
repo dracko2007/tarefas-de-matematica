@@ -1,4 +1,5 @@
 // home.ts — gerado a partir de app.ts (divisão por área); veja README.
+import { TRACKS, placementPlan, suggestNext, tracksIn, type Track } from "./tracks";
 import { SUBJECTS, buildPhases, gradePhasesFor, isTrail, topicName } from "./gen";
 import { BACKEND_ENABLED } from "./backend";
 import { Phase } from "./core";
@@ -9,7 +10,8 @@ import { SUBJ_KEY, XP_PER_HOUR, phoneMinutes, totalQuestions } from "./rules";
 import { renderHomeVideoChoice, youtubeBtnLabel } from "./youtube";
 import { getGradeTier } from "./storage";
 import { aulaKicker, openAula } from "./aula";
-import { startPhase } from "./lesson";
+import { startPhase, startPlacement } from "./lesson";
+import { escapeHtml } from "./professor";
 
 
 /* ---------------- HOME ---------------- */
@@ -73,7 +75,7 @@ export function renderHome() {
         <div class="gc-bar-track"><div class="gc-bar-fill" style="width:${pct}%"></div></div>
         <span class="meta">${done}/${total}</span>
       </div>`;
-    card.onclick = () => { renderMap(g, curTier); show("screen-map"); };
+    card.onclick = () => { renderMap(g, curTier, "auto"); show("screen-map"); };
     grid.appendChild(card);
   }
   $("btn-youtube").textContent = youtubeBtnLabel();
@@ -89,11 +91,11 @@ export function renderHome() {
 export function unlocked(phase: Phase, allGradePhases: Phase[]): boolean {
   // Fase já conquistada nunca tranca, e o "desbloquear tudo" do Pai&Mãe abre todas.
   if (phase.index === 1 || S.P.unlockAll || (S.P.stars[phase.id] ?? 0) > 0) return true;
-  const prev = allGradePhases.find(p => p.index === phase.index - 1);
+  const prev = allGradePhases.find(p => p.index === phase.index - 1 && p.track === phase.track);
   return !!prev && (S.P.stars[prev.id] ?? 0) > 0;
 }
 
-export function renderMap(grade: number, chosenTier?: number) {
+export function renderMap(grade: number, chosenTier?: number, track?: Track | "auto") {
   const maxTier = getGradeTier(S.CURRENT_SUBJ, grade);
   S.CURRENT_MAP_TIER = chosenTier ? Math.min(maxTier, chosenTier) : maxTier;
   const tierName = S.CURRENT_MAP_TIER === 3 ? "Nível 3: Mestre 👑" : S.CURRENT_MAP_TIER === 2 ? "Nível 2: Desafio 🔥" : "Nível 1: Fundamentos ⭐";
@@ -117,7 +119,16 @@ export function renderMap(grade: number, chosenTier?: number) {
     }
   }
 
-  const gradePhases = gradePhasesFor(S.CURRENT_SUBJ, grade, S.CURRENT_MAP_TIER);
+  const allPhases = gradePhasesFor(S.CURRENT_SUBJ, grade, S.CURRENT_MAP_TIER);
+  // Matemática: três trilhas independentes (Números / Contas / Tabuada); as outras matérias são uma trilha só.
+  const tracks = trail ? [] : tracksIn(allPhases);
+  if (!trail) {
+    if (track === "auto") S.CURRENT_TRACK = suggestNext(allPhases, S.P.stars)?.track ?? tracks[0];
+    else if (track) S.CURRENT_TRACK = track;
+    else if (!tracks.includes(S.CURRENT_TRACK as Track)) S.CURRENT_TRACK = suggestNext(allPhases, S.P.stars)?.track ?? tracks[0];
+  }
+  const gradePhases = trail ? allPhases : allPhases.filter(p => p.track === S.CURRENT_TRACK);
+  renderTrackTabs(grade, allPhases, tracks, gradePhases);
   const list = $("phase-list");
   list.innerHTML = "";
   let lastTopic: string | null = null;
@@ -164,4 +175,54 @@ export function renderMap(grade: number, chosenTier?: number) {
     row.onclick = () => startPhase(ph);
     list.appendChild(row);
   }
+}
+
+/** Abas das trilhas, sugestão do dia e botão do teste de nivelamento (só na Matemática). */
+function renderTrackTabs(grade: number, all: Phase[], tracks: Track[], shown: Phase[]) {
+  const tabs = $("map-tracks"), box = $("map-suggest");
+  tabs.innerHTML = "";
+  box.hidden = true;
+  if (!tracks.length) return;
+  for (const t of tracks) {
+    const own = all.filter(p => p.track === t);
+    const done = own.filter(p => (S.P.stars[p.id] ?? 0) > 0).length;
+    const meta = TRACKS.find(x => x.id === t)!;
+    const b = document.createElement("button");
+    b.className = "tier-btn" + (t === S.CURRENT_TRACK ? " on" : "");
+    b.textContent = `${meta.icon} ${meta.label} ${done}/${own.length}`;
+    b.onclick = () => renderMap(grade, S.CURRENT_MAP_TIER, t);
+    tabs.appendChild(b);
+  }
+  box.hidden = false;
+  box.innerHTML = "";
+  const sug = suggestNext(all, S.P.stars);
+  if (sug) {
+    const row = document.createElement("div");
+    row.className = "redeem-row";
+    row.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between";
+    const label = document.createElement("span");
+    const meta = TRACKS.find(x => x.id === sug.track)!;
+    label.innerHTML = `👉 <b>Sugestão:</b> ${escapeHtml(topicName(sug.topicId))} <span class="muted">(${meta.icon} ${meta.label})</span>`;
+    const go = document.createElement("button");
+    go.className = "big-btn";
+    go.textContent = "Começar";
+    go.onclick = () => startPhase(sug);
+    row.append(label, go);
+    box.appendChild(row);
+  }
+  if (placementPlan(all, S.P.stars, S.CURRENT_TRACK as Track).length >= 2) {
+    const pl = document.createElement("button");
+    pl.className = "ghost-btn";
+    pl.style.marginTop = "8px";
+    pl.textContent = `🎯 Teste de nivelamento (${TRACKS.find(x => x.id === S.CURRENT_TRACK)?.label})`;
+    pl.onclick = () => startPlacement(grade, S.CURRENT_TRACK as Track);
+    box.appendChild(pl);
+  }
+  if (S.P.placement?.passed.length && S.P.placement.grade === grade) {
+    const n = document.createElement("p");
+    n.className = "muted";
+    n.textContent = "⏳ Há uma sugestão de nivelamento esperando os pais (Painel Pai&Mãe).";
+    box.appendChild(n);
+  }
+  void shown;
 }

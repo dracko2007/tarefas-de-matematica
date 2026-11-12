@@ -27,6 +27,7 @@ import "./misc";
 
 /** Valores iniciais do estado compartilhado (ver state.ts). */
 function initState(): void {
+  S.CURRENT_TRACK = "";
   S.REG = loadRegistry();
   S.ACTIVE = S.REG.profiles.find(p => p.id === S.REG.activeId) ?? S.REG.profiles[0];
   S.P = loadProgressWithSync(S.ACTIVE.id);

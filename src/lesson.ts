@@ -1,4 +1,5 @@
 // lesson.ts — gerado a partir de app.ts (divisão por área); veja README.
+import { PLACEMENT_QUESTIONS, TRACKS, placementPassed, placementPlan, type Track } from "./tracks";
 import { beep, fanfare, kurakkaSound, startGamma, stopGamma, warmUpAudio, wrongBuzz } from "./audio";
 import { SUBJECTS, SubjectId, buildPhases, ensureProblems, gradePhasesFor, isTrail, speak, topicLesson, topicName } from "./gen";
 import { Phase, Problem } from "./core";
@@ -17,7 +18,7 @@ import { getGradeTier, setGradeTier } from "./storage";
 import { TRAINING_XP_CAP, addStudySeconds, addXp, buildSmartQueue, clearMistake, pushMistake, recordAnswer, weakTopicIds } from "./rules";
 import { renderParent } from "./parent";
 import { setupMicPractice } from "./mic";
-import { adaptProfessorLevel, getProfState, pushProfessorAssessment, pushProfessorSession, renderAssessmentCard, renderProfessorTopics, setProfState, startProfessorBatch, stopProfessorRefill } from "./professor";
+import { adaptProfessorLevel, escapeHtml, getProfState, pushProfessorAssessment, pushProfessorSession, renderAssessmentCard, renderProfessorTopics, setProfState, startProfessorBatch, stopProfessorRefill } from "./professor";
 import { fxCorrect, fxKurakka, fxWrong } from "./fx";
 import { save } from "./sync";
 import { ageOf } from "./profiles";
@@ -181,6 +182,32 @@ export function startPhase(phase: Phase) {
       heartsHud(S.L!.hearts, S.L!.heartsMax);
       startTimerHud();
     }
+  });
+}
+
+/** Teste de nivelamento: poucos tópicos da trilha, 5 questões cada; só gera uma SUGESTÃO para os pais. */
+export function startPlacement(grade: number, track: Track) {
+  const plan = placementPlan(gradePhasesFor(S.CURRENT_SUBJ, grade, 1), S.P.stars, track);
+  if (!plan.length) return;
+  const queue = plan.flatMap(ph => shuffle(ensureProblems(ph)).slice(0, PLACEMENT_QUESTIONS));
+  const label = TRACKS.find(t => t.id === track)?.label ?? track;
+  openPreStartModal({
+    title: "🎯 Teste de nivelamento",
+    subtitle: `${label} • ${grade}º ano — ${plan.length} tópicos, ${PLACEMENT_QUESTIONS} questões cada. Não vale XP nem estrelas; os pais decidem depois.`,
+    qCount: queue.length,
+    lives: 0,
+    tier: 1,
+    onCancel: () => { renderMap(grade); show("screen-map"); },
+    onConfirm: () => {
+      beginLesson({
+        phase: null, practiceTopicId: `__placement:${grade}:${track}`,
+        queue, qi: 0, hearts: -1, mistakes: 0, attempts: 0, firstTryCorrect: 0,
+        qStart: performance.now(), times: [], pendingRequeue: null,
+        placement: { plan: plan.map(p => p.id), results: {} },
+      });
+      heartsHud(-1);
+      startTimerHud();
+    },
   });
 }
 
@@ -364,7 +391,13 @@ export function answer(choice: string, btn: HTMLButtonElement) {
   const dt = (performance.now() - S.L.qStart) / 1000;
   S.L.attempts++;
   S.L.times.push(dt); // conta o tempo de erros também, não só acertos (tempo total real)
-  recordAnswer(q.topicId, ok, dt, q.id, choice);
+  const isPlacement = S.L.practiceTopicId?.startsWith("__placement:") === true;
+  if (isPlacement && S.L.placement) {
+    // teste de nivelamento: só conta acertos por fase (não mexe em revisão, XP nem fila de erros)
+    const pid = q.id.slice(0, q.id.lastIndexOf(":"));
+    const r = (S.L.placement.results[pid] ??= { a: 0, c: 0 });
+    r.a++; if (ok) r.c++;
+  } else recordAnswer(q.topicId, ok, dt, q.id, choice);
   if (S.L.profLevel !== undefined) {
     // O log é registrado ANTES da adaptação: guarda o nível em que a questão
     // foi realmente respondida, não o nível já corrigido.
@@ -388,14 +421,15 @@ export function answer(choice: string, btn: HTMLButtonElement) {
   for (const b of document.querySelectorAll(".choice")) {
     const bb = b as HTMLButtonElement;
     bb.disabled = true;
-    if (bb.textContent === expected) bb.classList.add("correct"); // sempre revela a certa
+    if (bb.textContent === expected && !isPlacement) bb.classList.add("correct"); // sempre revela a certa (menos no teste)
   }
-  btn.classList.add(ok ? "correct" : "wrong");
+  if (!isPlacement) btn.classList.add(ok ? "correct" : "wrong");
+  else btn.classList.add("correct"); // só marca que respondeu; não revela se acertou
 
   if (ok) {
     if (!S.L.failedOnce.has(q.id)) S.L.firstTryCorrect++;
     clearMistake(q.id); // saiu da fila de revisão persistente, se estava nela
-    fb.textContent = pickPraise();
+    fb.textContent = isPlacement ? "Anotado!" : pickPraise();
     fb.className = "ok";
     fb.hidden = false;
     save(); // grava a cada resposta: abandonar a lição não perde mais o progresso
@@ -403,6 +437,13 @@ export function answer(choice: string, btn: HTMLButtonElement) {
   } else {
     S.L.mistakes++;
     S.L.failedOnce.add(q.id);
+    if (isPlacement) {
+      fb.textContent = "Anotado!";
+      fb.className = "ok";
+      fb.hidden = false;
+      setTimeout(() => { if (!S.L) return; S.L.qi++; renderQuestion(); }, 700);
+      return;
+    }
     pushMistake(q); // agenda para a próxima sessão de Treino Inteligente
     fb.textContent = `A resposta certa era "${expected}". Veja como fazer:`;
     fb.className = "no";
@@ -487,6 +528,7 @@ export function finishLesson(failed: boolean) {
   const tierMult = isTrail(S.CURRENT_SUBJ) ? 1 : S.L.phase?.tier === 3 ? 2 : S.L.phase?.tier === 2 ? 1.5 : 1;
   const baseGain = S.L.firstTryCorrect * 10 + (failed ? 0 : 20 * stars);
   let wantedXp = 0, grantedXp = 0;
+  const isPlacement = S.L.practiceTopicId?.startsWith("__placement:") === true;
 
   if (S.L.phase) {
     const id = S.L.phase.id;
@@ -496,7 +538,7 @@ export function finishLesson(failed: boolean) {
       wantedXp = Math.round(baseGain * tierMult);
       grantedXp = addXp(wantedXp, previousStars > 0 ? "treino" : "fase", S.L.phase.topicId); // refazer fase conquistada = treino
     }
-  } else {
+  } else if (!isPlacement) {
     wantedXp = Math.round(S.L.firstTryCorrect * 8 * tierMult);
     grantedXp = addXp(wantedXp, "treino", S.L.practiceTopicId ?? undefined);
   }
@@ -582,12 +624,26 @@ export function finishLesson(failed: boolean) {
     else if (afterTier < beforeTier) promoHtml = `<div class="promo-banner" style="background:#fff3bf">📚 Vamos reforçar um pouco: o Professor ajustou a dificuldade para você praticar mais.</div>`;
   }
 
+  let placementHtml = "";
+  if (isPlacement && S.L.placement) {
+    const [, gStr, trk] = S.L.practiceTopicId!.split(":");
+    const all = gradePhasesFor(S.CURRENT_SUBJ, Number(gStr), 1);
+    const plan = S.L.placement.plan.map(id => all.find(p => p.id === id)).filter((p): p is Phase => !!p);
+    const passed = placementPassed(plan, S.L.placement.results);
+    if (passed.length) S.P.placement = { ts: Date.now(), grade: Number(gStr), track: trk, passed, tested: plan.length };
+    placementHtml = passed.length
+      ? `<div class="promo-banner">🎯 Você foi bem em <b>${passed.length}</b> de ${plan.length} tópicos:<br>${passed.map(id => escapeHtml(topicName(id))).join("<br>")}<br><br>Os pais vão ver a sugestão no Painel Pai&amp;Mãe e decidir se você pula essas fases.</div>`
+      : `<div class="promo-banner" style="background:#fff3bf">🎯 Nenhum tópico para pular agora. Comece pela primeira fase da trilha — é o melhor caminho!</div>`;
+  }
+
   save();
-  if (!failed && stars >= 2 && !promoHtml && !challengeWon) fanfare();
+  if (!failed && stars >= 2 && !promoHtml && !challengeWon && !isPlacement) fanfare();
 
   $("res-stars").innerHTML =
-    failed ? "" : [1, 2, 3].map(i => `<span class="${i <= stars ? "star-on" : "star-off"}">★</span>`).join("");
-  $("res-title").textContent = failed
+    failed || isPlacement ? "" : [1, 2, 3].map(i => `<span class="${i <= stars ? "star-on" : "star-off"}">★</span>`).join("");
+  $("res-title").textContent = isPlacement
+    ? "🎯 Nivelamento concluído"
+    : failed
     ? "Acabaram as vidas! Tente de novo"
     : challengeWon
     ? "🎉 Desafio Concluído com Sucesso!"
@@ -611,6 +667,7 @@ export function finishLesson(failed: boolean) {
 
   $("res-stats").innerHTML = `
     ${promoHtml}
+    ${placementHtml}
     ${assessmentHtml}
     ${challengeHtml}
     <div class="stat-line"><span>Acertos de primeira</span><b>${S.L.firstTryCorrect}/${uniq} (${acc}%)</b></div>
@@ -633,6 +690,7 @@ export function finishLesson(failed: boolean) {
     navigateNext(() => {
       if (donePhase) startPhase(donePhase);
       else if (practiceTopic === "__smart") startSmartPractice();
+      else if (practiceTopic && practiceTopic.startsWith("__placement:")) { const [, g, t] = practiceTopic.split(":"); startPlacement(Number(g), t as Track); }
       else if (practiceTopic && practiceTopic.startsWith("__professor:")) {
         const [, g, t] = practiceTopic.split(":");
         startProfessorBatch(Number(g), Number(t));
@@ -642,6 +700,7 @@ export function finishLesson(failed: boolean) {
   $("btn-to-map").onclick = () => {
     navigateNext(() => {
       if (donePhase) { renderMap(donePhase.grade, donePhase.tier); show("screen-map"); }
+      else if (practiceTopic && practiceTopic.startsWith("__placement:")) { renderMap(Number(practiceTopic.split(":")[1])); show("screen-map"); }
       else if (practiceTopic && practiceTopic.startsWith("__professor:")) {
         renderProfessorTopics(Number(practiceTopic.split(":")[1]));
         show("screen-professor-topics");
@@ -652,7 +711,7 @@ export function finishLesson(failed: boolean) {
     if (!donePhase) return;
     navigateNext(() => {
       const currentGradePhases = gradePhasesFor(S.CURRENT_SUBJ, donePhase.grade, donePhase.tier);
-      const nxt = currentGradePhases.find(p => p.index === donePhase.index + 1);
+      const nxt = currentGradePhases.find(p => p.index === donePhase.index + 1 && p.track === donePhase.track);
       if (nxt) startPhase(nxt); else { renderMap(donePhase.grade, donePhase.tier); show("screen-map"); }
     });
   };
