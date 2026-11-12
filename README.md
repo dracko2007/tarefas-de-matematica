@@ -19,8 +19,14 @@ Funciona como site/PWA (instalável, offline) e, opcionalmente, com um servidor 
 
 ## Estrutura
 
-- `src/app.ts` — telas e motor (fases, vidas, XP, painel dos pais); `src/gen.ts` — matérias, fases, voz;
-  `src/core.ts` — tipos e gerador de questões; `src/subjects/*` — conteúdo.
+- `src/app.ts` — ponto de entrada: carrega os módulos, define o estado inicial (`initState`) e abre a tela.
+  Estado compartilhado em `src/state.ts` (objeto `S`) e tipos em `src/types.ts`. Um módulo por área:
+  `storage` (perfis/progresso no navegador), `sync` (servidor local e nuvem), `rules` (XP, revisão espaçada, fila inteligente),
+  `ui` (helpers, telas, barra superior), `home` (início e mapa de fases), `lesson` (fase, pergunta, resposta, resultado),
+  `aula`, `youtube`, `fx`, `rest` (pausas), `mic`, `converse`, `dash`, `anzan`, `professor` (Professor Virtual),
+  `profiles` (PIN e perfis), `parent` (painel dos pais), `focuscam`, `misc` (PWA, backup, kanji), `audio`.
+  Cada módulo liga os seus botões ao ser carregado; módulos que se importam em ciclo só usam funções em tempo de execução.
+- `src/gen.ts` — matérias, fases, voz; `src/core.ts` — tipos e gerador de questões; `src/subjects/*` — conteúdo.
 - `src/professor*.ts`, `src/bank*.ts` — Professor Virtual (banco determinístico + IA local opcional).
 - `src/cloud.ts`, `src/merge.ts` — sincronização entre aparelhos (Firestore, "código da família").
 - `firebase/` — regras do Firestore; `firebase.json`/`.firebaserc` — projeto `estudos-shougakkou-5779`.

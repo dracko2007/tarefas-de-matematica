@@ -12,11 +12,10 @@ Marcação das evidências: **[testado]** = reproduzido rodando o app; **[códig
 
 ## Estado em 2026-11-13
 
-**Feito:** todos os P0; retorno decrescente de XP (100% / 50% / 25% por repetição no dia); todo tópico do 1º ao 12º ano com ≥ 12 questões por nível; P1-1 a P1-7; P2-1 a P2-8 (exceto os pontos abaixo); P3 (exceto a divisão de `app.ts`);
+**Feito:** `app.ts` dividido em 21 módulos (ver README); todos os P0; retorno decrescente de XP (100% / 50% / 25% por repetição no dia); todo tópico do 1º ao 12º ano com ≥ 12 questões por nível; P1-1 a P1-7; P2-1 a P2-8 (exceto os pontos abaixo); P3 (exceto a divisão de `app.ts`);
 sincronização entre aparelhos pelo Firestore (projeto `estudos-shougakkou-5779`, ver README).
 
 **Ainda em aberto**
-- Dividir mais o `src/app.ts` (~4.400 linhas; só o áudio saiu para `src/audio.ts`): estado/armazenamento, lição, painel dos pais, câmera.
 - P1-3: trilhas paralelas (números / contas / tabuada) e teste de nivelamento.
 - P2-6: hospedar uma fonte japonesa (hoje usa a do sistema). P2-7: a voz do servidor local usa o endpoint não oficial
   `translate_tts` (no site a voz é a do aparelho).
