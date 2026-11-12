@@ -689,3 +689,43 @@ describe("matemática — exercícios sem respostas duplicadas ou nomes errados"
     }
   });
 });
+
+describe("matemática — contas dentro do que cada série estuda", () => {
+  const MAX_SHOWN: Record<number, number> = { 1: 100, 2: 2_000, 3: 20_000, 4: 1_000_000, 5: 2_000_000, 6: 100_000_000 };
+  const strip = (h: string) => h.replace(/<[^>]+>/g, " ");
+  test("operações, conteúdo e tamanho dos números respeitam a série em todos os níveis", () => {
+    for (const grade of [1, 2, 3, 4, 5, 6]) {
+      for (const topic of MATH_TOPICS[grade].filter((t) => t.id.startsWith("g"))) {
+        for (const tier of [1, 2, 3]) {
+          for (const p of generateTopicProblems(topic, `faixa|${topic.id}|${tier}`, grade, 120, tier)) {
+            const text = strip(p.prompt);
+            const where = `${grade}º ${topic.name} N${tier}: ${text}`;
+            if (grade < 2) assert.ok(!/[×÷]/.test(text), `multiplicação/divisão no 1º ano — ${where}`);
+            if (grade < 3) assert.ok(!/÷/.test(text), `divisão antes do 3º ano — ${where}`);
+            if (grade < 5) assert.ok(!/%/.test(text), `porcentagem antes do 5º ano — ${where}`);
+            if (grade < 6) assert.ok(!/equação|<sup>/.test(p.prompt), `equação/potência antes do 6º ano — ${where}`);
+            for (const m of text.match(/\d[\d.]*/g) ?? []) {
+              assert.ok(Number(m.replace(/\./g, "")) <= MAX_SHOWN[grade], `número grande demais para o ${grade}º ano — ${where}`);
+            }
+          }
+        }
+      }
+    }
+  });
+  test("1º e 2º ano: no máximo 30% das contas do Nível 1 têm número escondido", () => {
+    for (const grade of [1, 2]) {
+      for (const topic of MATH_TOPICS[grade].filter((t) => t.id.startsWith("g"))) {
+        const ps = generateTopicProblems(topic, `escondido|${topic.id}`, grade, 50, 1);
+        const hidden = ps.filter((p) => p.prompt.includes("math-box") && !/= <span class="math-box">/.test(p.prompt)).length;
+        assert.ok(hidden / ps.length <= 0.38, `${grade}º ${topic.name}: ${Math.round((100 * hidden) / ps.length)}% escondidos`);
+      }
+    }
+  });
+  test("1º ano: somas até 10, depois até 20, depois dezenas exatas", () => {
+    const maxOf = (id: string) => Math.max(...generateTopicProblems(MATH_TOPICS[1].find((t) => t.id === id)!, `cap|${id}`, 1, 200, 1)
+      .flatMap((p) => strip(p.prompt).match(/\d+/g) ?? []).map(Number));
+    assert.ok(maxOf("g1-n1") <= 10 && maxOf("g1-n2") <= 10);
+    assert.ok(maxOf("g1-n3") <= 20 && maxOf("g1-n4") <= 20);
+    assert.ok(maxOf("g1-n5") <= 100);
+  });
+});

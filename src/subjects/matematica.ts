@@ -1,5 +1,5 @@
 // matematica.ts — Matemática（算数）: currículo por série — números, contas armadas, tabuada e as fases adaptativas
-import { type Lesson, type LessonCard, type Op, type Step, type TopicDef, colCalc, dots, fmt, pickOf, type Rnd } from "../core";
+import { type GenCore, type Lesson, type LessonCard, type Op, type Step, type TopicDef, colCalc, dots, fmt, pickOf, type Rnd } from "../core";
 import { NUMEROS_TOPICS } from "./numerosSeries";
 import { TABUADA_TOPICS } from "./tabuada";
 
@@ -137,57 +137,63 @@ function divSteps(a: number, b: number, q: number, r: number): Step[] {
 
 /* ---------------- MATEMÁTICA ADAPTATIVA (Tiers 1, 2 e 3) ---------------- */
 
-interface StageLadder { ops: Op[]; d: number; mulB: number }
+/** Faixa de cada fase de contas, por série (currículo de 算数):
+ *  d = algarismos de + e −; mulA × mulB = algarismos dos fatores; divD / divQ = algarismos do
+ *  divisor e do quociente; cap = soma máxima (1º ano); tens = só dezenas exatas. */
+interface StageLadder { ops: Op[]; d: number; mulA: number; mulB: number; divD: number; divQ: number; cap?: number; tens?: boolean }
+const AS: Op[] = ["add", "sub"], ASM: Op[] = ["add", "sub", "mul"], ASMD: Op[] = ["add", "sub", "mul", "div"];
+const L = (ops: Op[], d: number, mulA = 1, mulB = 1, divD = 1, divQ = 1, extra: Partial<StageLadder> = {}): StageLadder =>
+  ({ ops, d, mulA, mulB, divD, divQ, ...extra });
 
 const MATH_LADDER: Record<number, StageLadder[]> = {
   1: [
-    { ops: ["add"], d: 1, mulB: 1 },
-    { ops: ["add", "sub"], d: 1, mulB: 1 },
-    { ops: ["add", "sub"], d: 2, mulB: 1 },
-    { ops: ["add", "sub"], d: 2, mulB: 1 },
-    { ops: ["add", "sub"], d: 2, mulB: 1 },
+    L(["add"], 1, 1, 1, 1, 1, { cap: 10 }),
+    L(AS, 1, 1, 1, 1, 1, { cap: 10 }),
+    L(AS, 2, 1, 1, 1, 1, { cap: 20 }),
+    L(AS, 2, 1, 1, 1, 1, { cap: 20 }),
+    L(AS, 2, 1, 1, 1, 1, { tens: true }),
   ],
   2: [
-    { ops: ["add", "sub"], d: 2, mulB: 1 },
-    { ops: ["add", "sub"], d: 5, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 5, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
-    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 2 },
+    L(AS, 2),
+    L(AS, 3),
+    L(ASM, 2, 1, 1),
+    L(ASM, 3, 1, 1),
+    L(ASM, 3, 1, 1),
   ],
   3: [
-    { ops: ["add", "sub"], d: 3, mulB: 1 },
-    { ops: ["add", "sub"], d: 5, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 5, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
-    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+    L(AS, 3),
+    L(AS, 4),
+    L(ASMD, 3, 2, 1, 1, 1),
+    L(ASMD, 4, 2, 2, 1, 2),
+    L(ASMD, 4, 3, 1, 1, 2),
   ],
   4: [
-    { ops: ["add", "sub"], d: 4, mulB: 1 },
-    { ops: ["add", "sub"], d: 5, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
-    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+    L(AS, 4),
+    L(AS, 5),
+    L(ASMD, 4, 3, 1, 1, 2),
+    L(ASMD, 5, 3, 2, 2, 2),
+    L(ASMD, 5, 4, 2, 2, 3),
   ],
   5: [
-    { ops: ["add", "sub"], d: 5, mulB: 1 },
-    { ops: ["add", "sub"], d: 5, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 2 },
-    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+    L(AS, 5),
+    L(AS, 6),
+    L(ASMD, 5, 4, 1, 1, 3),
+    L(ASMD, 6, 4, 2, 2, 2),
+    L(ASMD, 6, 4, 2, 2, 3),
   ],
   6: [
-    { ops: ["add", "sub"], d: 5, mulB: 1 },
-    { ops: ["add", "sub"], d: 6, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 6, mulB: 1 },
-    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 2 },
-    { ops: ["add", "sub", "mul", "div"], d: 7, mulB: 3 },
+    L(AS, 5),
+    L(AS, 6),
+    L(ASMD, 6, 4, 2, 2, 2),
+    L(ASMD, 6, 5, 2, 2, 3),
+    L(ASMD, 6, 5, 3, 2, 3),
   ],
 };
 
-const STAGE_NAMES = [
+const STAGE_NAMES: ((d: number, ops: Op[]) => string)[] = [
   (d: number) => `Nível 1：+ e −（${d} dígito${d > 1 ? "s" : ""}）`,
   (d: number) => `Nível 2：+ e − grandes（${d} dígito${d > 1 ? "s" : ""}）`,
-  () => `Nível 3：+ − × ÷ misturados`,
+  (_d: number, ops: Op[]) => `Nível 3：${ops.includes("div") ? "+ − × ÷" : "+ − ×"} misturados`,
   (d: number) => `Nível 4：contas grandes mistas（${d} dígito${d > 1 ? "s" : ""}）`,
   () => `Nível 5：tudo junto，máximo`,
 ];
@@ -195,7 +201,7 @@ const STAGE_NAMES = [
 /** Nome da fase. Fases só de + e − não podem ser chamadas de "× ÷ misturados"
  *  (a 1ª série ainda não estudou a multiplicação). */
 function stageName(st: StageLadder, s: number): string {
-  if (s < 2 || st.ops.includes("mul")) return STAGE_NAMES[s](st.d);
+  if (s < 2 || st.ops.includes("mul")) return STAGE_NAMES[s](st.d, st.ops);
   return `Nível ${s + 1}：+ e −（${st.d} dígito${st.d > 1 ? "s" : ""}）`;
 }
 
@@ -276,7 +282,7 @@ function mathStageLesson(st: StageLadder): Lesson {
   });
   cards.push({
     title: "🔥 Níveis e conferência",
-    text: `No nível 🔥 <b>Desafio</b> o número escondido aparece em contas maiores; no 👑 <b>Mestre</b> vêm problemas para pensar (equações, porcentagem, sequências e troco).<br>Sempre confira com a conta contrária: 47 + 38 = 85 → 85 − 38 = 47 ✔.`,
+    text: `No nível 🔥 <b>Desafio</b> o número escondido aparece em contas maiores; no 👑 <b>Mestre</b> vêm problemas para pensar, do tamanho do seu ano (sequências, troco e, nos anos maiores, porcentagem e equações).<br>Sempre confira com a conta contrária: 47 + 38 = 85 → 85 − 38 = 47 ✔.`,
   });
   return {
     goal: `${verbList[0].toUpperCase()}${verbList.slice(1)} números ${size}${column && (st.ops.includes("add") || st.ops.includes("sub")) ? " (com “vai 1” e empréstimo)" : ""} e achar o número escondido.`,
@@ -293,287 +299,298 @@ function mathStageTopic(g: number, s: number): TopicDef {
     id: `g${g}-n${s + 1}`,
     name: stageName(st, s),
     lesson: mathStageLesson(st),
-    gen: (r, tier = 1) => {
-      // --- TIER 3: MESTRE / OLIMPÍADA / ÁLGEBRA / PROBLEMAS LÓGICOS ---
-      if (tier >= 3) {
-        const mode = Math.floor(r() * 4);
-        if (mode === 0) {
-          // Equação de 1º grau: ax + b = c
-          const x = 2 + Math.floor(r() * 12);
-          const a = 2 + Math.floor(r() * 6);
-          const b = 1 + Math.floor(r() * 20);
-          const c = a * x + b;
-          return {
-            prompt: `🔥 Resolva a equação: <b>${a}x + ${b} = ${c}</b>. Qual é o valor de <b>x</b>?`,
-            answer: x,
-            steps: [
-              { text: `1º passo: Subtraia ${b} dos dois lados: ${a}x = ${c} − ${b} = ${c - b}.` },
-              { text: `2º passo: Divida por ${a}: x = ${c - b} ÷ ${a} = ${x}.` }
-            ],
-            tier: 3
-          };
-        } else if (mode === 1) {
-          // Problema de Porcentagem & Desconto Composto
-          // Múltiplo de 20 garante resultado inteiro para 10/20/25/50% de desconto
-          // (múltiplos de 50 quebravam em decimal para 25%, ex.: 25% de 150 = 37,5).
-          const original = (5 + Math.floor(r() * 26)) * 20;
-          const pct = pickOf(r, [10, 20, 25, 50]);
-          const desc = (original * pct) / 100;
-          const finalVal = original - desc;
-          return {
-            prompt: `🏷️ Um tênis custa <b>R$ ${original}</b> e tem <b>${pct}% de desconto</b>. Quanto você vai pagar?`,
-            answer: finalVal,
-            steps: [
-              { text: `1º passo: Calcule o desconto: ${pct}% de ${original} = (${pct} × ${original}) ÷ 100 = R$ ${desc}.` },
-              { text: `2º passo: Subtraia do preço: ${original} − ${desc} = R$ ${finalVal}.` }
-            ],
-            tier: 3
-          };
-        } else if (mode === 2) {
-          if (r() < 0.5) {
-            const base = 2 + Math.floor(r() * 5);
-            const exp = 2 + Math.floor(r() * 3);
-            const ans = Math.pow(base, exp);
-            return {
-              prompt: `⚡ Potenciação: Quanto é <b>${base}<sup>${exp}</sup></b>?`,
-              answer: ans,
-              steps: [
-                { text: `${base} elevado a ${exp} significa multiplicar o ${base} por ele mesmo ${exp} vezes: ${Array(exp).fill(base).join(" × ")} = ${ans}.` }
-              ],
-              tier: 3
-            };
-          } else {
-            const step = 3 + Math.floor(r() * 7);
-            const start = 2 + Math.floor(r() * 10);
-            const seq = [start, start + step, start + 2 * step, start + 3 * step];
-            const ans = start + 4 * step;
-            return {
-              prompt: `🧩 Descubra o próximo número da sequência: <b>${seq.join(", ")}, ?</b>`,
-              answer: ans,
-              steps: [
-                { text: `Observe o padrão: os números aumentam de ${step} em ${step}.` },
-                { text: `Próximo termo: ${seq[3]} + ${step} = ${ans}.` }
-              ],
-              tier: 3
-            };
-          }
-        } else {
-          const qtd = 3 + Math.floor(r() * 5);
-          const preco = 5 + Math.floor(r() * 15);
-          const total = qtd * preco;
-          // Cédulas reais do Real (20/50/100/200), sempre maior que o total:
-          // evita troco zero e notas inexistentes como R$150/R$250.
-          const nota = [20, 50, 100, 200].find((n) => n > total) ?? 200;
-          const troco = nota - total;
-          return {
-            prompt: `🛒 Você comprou <b>${qtd} cadernos de R$ ${preco}</b> cada e pagou com uma nota de <b>R$ ${nota}</b>. Qual foi o troco?`,
-            answer: troco,
-            steps: [
-              { text: `1º passo: Calcule o gasto total: ${qtd} × R$ ${preco} = R$ ${total}.` },
-              { text: `2º passo: Subtraia da nota de pagamento: R$ ${nota} − R$ ${total} = R$ ${troco}.` }
-            ],
-            tier: 3
-          };
-        }
-      }
-
-      const BOX = `<span class="math-box">⬜</span>`;
-
-      // --- TIER 2: DESAFIO & APROFUNDAMENTO ---
-      if (tier >= 2) {
-        const mode = Math.floor(r() * 4);
-        if (mode === 0) {
-          const v = r();
-          if (v < 0.5) {
-            const a = mathNum(r, Math.max(1, st.d - 1));
-            const ans = mathNum(r, Math.max(1, st.d - 1));
-            const sum = a + ans;
-            return {
-              prompt: `⭐ Descubra o número que vai no ${BOX}:<br><b>${fmt(a)} + ${BOX} = ${fmt(sum)}</b>`,
-              answer: ans,
-              steps: [
-                { text: `1º passo: Para descobrir o somador que falta, faça a operação inversa (subtração).` },
-                { text: `2º passo: ${fmt(sum)} − ${fmt(a)} = ${fmt(ans)}. Logo, o número que falta é ${fmt(ans)}.` }
-              ],
-              tier: 2
-            };
-          } else {
-            const b = mathNum(r, Math.max(1, st.d - 1));
-            const ans = mathNum(r, Math.max(1, st.d - 1)) + b;
-            return {
-              prompt: `⭐ Descubra o número que vai no ${BOX}:<br><b>${BOX} − ${fmt(b)} = ${fmt(ans - b)}</b>`,
-              answer: ans,
-              steps: [
-                { text: `1º passo: Para achar o total inicial, some o resultado ao valor que foi tirado.` },
-                { text: `2º passo: ${fmt(ans - b)} + ${fmt(b)} = ${fmt(ans)}. Logo, o número que falta é ${fmt(ans)}.` }
-              ],
-              tier: 2
-            };
-          }
-        } else if (mode === 1) {
-          const a = mathNum(r, Math.max(1, st.d));
-          const ans = mathNum(r, Math.max(1, st.d));
-          const c = Math.max(1, Math.floor(r() * Math.max(1, a + ans - 2))) + 1;
-          const res = a + ans - c;
-          return {
-            prompt: `⭐ Qual número completa a expressão?<br><b>${fmt(a)} + ${BOX} − ${fmt(c)} = ${fmt(res)}</b>`,
-            answer: ans,
-            steps: [
-              { text: `1º passo: Deixe o bloco da soma isolado: ${fmt(a)} + ⬜ = ${fmt(res)} + ${fmt(c)} = ${fmt(res + c)}.` },
-              { text: `2º passo: Subtraia ${fmt(a)}: ⬜ = ${fmt(res + c)} − ${fmt(a)} = ${fmt(ans)}.` }
-            ],
-            tier: 2
-          };
-        } else if (mode === 2) {
-          const a = 2 + Math.floor(r() * 10);
-          const ans = 2 + Math.floor(r() * 12);
-          const prod = a * ans;
-          return {
-            prompt: `⭐ Descubra o fator que vai no ${BOX}:<br><b>${fmt(a)} × ${BOX} = ${fmt(prod)}</b>`,
-            answer: ans,
-            steps: [
-              { text: `1º passo: Operação inversa da multiplicação (divisão).` },
-              { text: `2º passo: ${fmt(prod)} ÷ ${fmt(a)} = ${fmt(ans)}. Logo, o número que falta é ${fmt(ans)}.` }
-            ],
-            tier: 2
-          };
-        } else {
-          const b = 2 + Math.floor(r() * 8);
-          const ans = 2 + Math.floor(r() * 10);
-          const a = b * ans;
-          return {
-            prompt: `⭐ Descubra o divisor no ${BOX}:<br><b>${fmt(a)} ÷ ${BOX} = ${fmt(ans)}</b>`,
-            answer: b,
-            steps: [
-              { text: `1º passo: Para achar por quanto dividimos, faça a divisão do total pelo quociente.` },
-              { text: `2º passo: ${fmt(a)} ÷ ${fmt(ans)} = ${fmt(b)}. Logo, o número que falta é ${fmt(b)}.` }
-            ],
-            tier: 2
-          };
-        }
-      }
-
-      // --- TIER 1: FUNDAMENTOS COM MONTAGEM DE EQUAÇÕES (QUADRADO ⬜) ---
-      const op = pickOf(r, st.ops);
-      const varType = r(); // 0.0 a 0.4: direta (cálculo), 0.4 a 0.7: primeiro termo ⬜, 0.7 a 1.0: segundo termo ⬜
-
-      if (op === "add") {
-        const a = mathNum(r, st.d), b = mathNum(r, st.d);
-        const total = a + b;
-        if (varType >= 0.7) {
-          // Exemplo: 4 + ⬜ = 13
-          return {
-            prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} + ${BOX} = ${fmt(total)}</b>`,
-            answer: b,
-            steps: [
-              { text: `Para descobrir o número que falta na soma, subtraia o primeiro do total: ${fmt(total)} − ${fmt(a)} = ${fmt(b)}.` },
-              { text: `Logo: ${fmt(a)} + ${fmt(b)} = ${fmt(total)}.` }
-            ],
-            tier: 1
-          };
-        } else if (varType >= 0.4) {
-          // Exemplo: ⬜ + 8 = 10
-          return {
-            prompt: `Qual número completa o ${BOX}?<br><b>${BOX} + ${fmt(b)} = ${fmt(total)}</b>`,
-            answer: a,
-            steps: [
-              { text: `Para descobrir o primeiro somador, subtraia ${fmt(b)} do total: ${fmt(total)} − ${fmt(b)} = ${fmt(a)}.` },
-              { text: `Logo: ${fmt(a)} + ${fmt(b)} = ${fmt(total)}.` }
-            ],
-            tier: 1
-          };
-        }
-        return { prompt: `${fmt(a)} + ${fmt(b)} = ${BOX}`, answer: total, steps: addSubSteps(a, b, "add"), visual: st.d === 1 ? dots(a, "a") + dots(b, "b") : undefined, tier: 1 };
-      }
-
-      if (op === "sub") {
-        let a = mathNum(r, st.d), b = mathNum(r, st.d);
-        if (b > a) [a, b] = [b, a];
-        const diff = a - b;
-        if (varType >= 0.7) {
-          // Exemplo: 15 − ⬜ = 9
-          return {
-            prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} − ${BOX} = ${fmt(diff)}</b>`,
-            answer: b,
-            steps: [
-              { text: `Para descobrir quanto foi tirado de ${fmt(a)} para sobrar ${fmt(diff)}, subtraia: ${fmt(a)} − ${fmt(diff)} = ${fmt(b)}.` },
-              { text: `Logo: ${fmt(a)} − ${fmt(b)} = ${fmt(diff)}.` }
-            ],
-            tier: 1
-          };
-        } else if (varType >= 0.4) {
-          // Exemplo: ⬜ − 5 = 12
-          return {
-            prompt: `Qual número completa o ${BOX}?<br><b>${BOX} − ${fmt(b)} = ${fmt(diff)}</b>`,
-            answer: a,
-            steps: [
-              { text: `Para achar o valor inicial, some o resultado ao que foi tirado: ${fmt(diff)} + ${fmt(b)} = ${fmt(a)}.` },
-              { text: `Logo: ${fmt(a)} − ${fmt(b)} = ${fmt(diff)}.` }
-            ],
-            tier: 1
-          };
-        }
-        return { prompt: `${fmt(a)} − ${fmt(b)} = ${BOX}`, answer: diff, steps: addSubSteps(a, b, "sub"), visual: st.d === 1 ? dots(a) : undefined, tier: 1 };
-      }
-
-      if (op === "mul") {
-        const a = mathNum(r, st.d), b = mathNum(r, st.mulB);
-        const prod = a * b;
-        if (varType >= 0.7) {
-          // Exemplo: 6 × ⬜ = 42
-          return {
-            prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} × ${BOX} = ${fmt(prod)}</b>`,
-            answer: b,
-            steps: [
-              { text: `Operação inversa da multiplicação: divida ${fmt(prod)} ÷ ${fmt(a)} = ${fmt(b)}.` },
-              { text: `Logo: ${fmt(a)} × ${fmt(b)} = ${fmt(prod)}.` }
-            ],
-            tier: 1
-          };
-        } else if (varType >= 0.4) {
-          // Exemplo: ⬜ × 4 = 24
-          return {
-            prompt: `Qual número completa o ${BOX}?<br><b>${BOX} × ${fmt(b)} = ${fmt(prod)}</b>`,
-            answer: a,
-            steps: [
-              { text: `Operação inversa da multiplicação: divida ${fmt(prod)} ÷ ${fmt(b)} = ${fmt(a)}.` },
-              { text: `Logo: ${fmt(a)} × ${fmt(b)} = ${fmt(prod)}.` }
-            ],
-            tier: 1
-          };
-        }
-        return { prompt: `${fmt(a)} × ${fmt(b)} = ${BOX}`, answer: prod, steps: mulSteps(a, b), tier: 1 };
-      }
-
-      const b = mathNum(r, Math.min(st.mulB, 2));
-      const q = mathNum(r, Math.max(1, Math.min(st.d, 4)));
-      const a = b * q;
-      if (varType >= 0.7) {
-        // Exemplo: 35 ÷ ⬜ = 7
-        return {
-          prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} ÷ ${BOX} = ${fmt(q)}</b>`,
-          answer: b,
-          steps: [
-            { text: `Para achar o divisor: divida ${fmt(a)} ÷ ${fmt(q)} = ${fmt(b)}.` },
-            { text: `Logo: ${fmt(a)} ÷ ${fmt(b)} = ${fmt(q)}.` }
-          ],
-          tier: 1
-        };
-      } else if (varType >= 0.4) {
-        // Exemplo: ⬜ ÷ 3 = 8
-        return {
-          prompt: `Qual número completa o ${BOX}?<br><b>${BOX} ÷ ${fmt(b)} = ${fmt(q)}</b>`,
-          answer: a,
-          steps: [
-            { text: `Operação inversa da divisão: multiplique ${fmt(q)} × ${fmt(b)} = ${fmt(a)}.` },
-            { text: `Logo: ${fmt(a)} ÷ ${fmt(b)} = ${fmt(q)}.` }
-          ],
-          tier: 1
-        };
-      }
-      return { prompt: `${fmt(a)} ÷ ${fmt(b)} = ${BOX}`, answer: q, steps: divSteps(a, b, q, 0), tier: 1 };
-    },
+    gen: (r, tier = 1) => mathStageGen(g, st, r, tier),
   };
+}
+
+const ri = (r: Rnd, lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1));
+
+/** Par (a, b) de uma soma dentro da faixa da fase. */
+function addPair(r: Rnd, st: StageLadder): [number, number] {
+  if (st.tens) {
+    const a = ri(r, 1, 9) * 10;
+    return [a, ri(r, 1, 10 - a / 10) * 10];
+  }
+  if (st.cap) {
+    const a = ri(r, 1, st.cap - 1);
+    return [a, ri(r, 1, st.cap - a)];
+  }
+  return [mathNum(r, st.d), mathNum(r, st.d)];
+}
+/** Par (a, b) de uma subtração, com a ≥ b. */
+function subPair(r: Rnd, st: StageLadder): [number, number] {
+  if (st.tens || st.cap) { const [x, y] = addPair(r, st); return [x + y, y]; }
+  let a = mathNum(r, st.d), b = mathNum(r, st.d);
+  if (b > a) [a, b] = [b, a];
+  return [a, b];
+}
+const mulPair = (r: Rnd, st: StageLadder): [number, number] => [Math.max(2, mathNum(r, st.mulA)), Math.max(2, mathNum(r, st.mulB))];
+const divPair = (r: Rnd, st: StageLadder): [number, number] => [Math.max(2, mathNum(r, st.divD)), Math.max(2, mathNum(r, st.divQ))]; // [divisor, quociente]
+
+function mathStageGen(g: number, st: StageLadder, r: Rnd, tier: number): GenCore {
+  const BOX = `<span class="math-box">⬜</span>`;
+
+  // --- NÍVEL 3 (Mestre): problemas para pensar, só com o que a série já estudou ---
+  if (tier >= 3) {
+    const modes = g <= 2 ? ["seq", "change"] : g <= 4 ? ["seq", "shop"] : g === 5 ? ["seq", "shop", "pct"] : ["seq", "shop", "pct", "eq", "pow"];
+    const mode = pickOf(r, modes);
+    if (mode === "eq") {
+      const x = ri(r, 2, 13), a = ri(r, 2, 7), b = ri(r, 1, 20), c = a * x + b;
+      return {
+        prompt: `🔥 Resolva a equação: <b>${a}x + ${b} = ${c}</b>. Qual é o valor de <b>x</b>?`,
+        answer: x,
+        steps: [
+          { text: `1º passo: Subtraia ${b} dos dois lados: ${a}x = ${c} − ${b} = ${c - b}.` },
+          { text: `2º passo: Divida por ${a}: x = ${c - b} ÷ ${a} = ${x}.` },
+        ],
+        tier: 3,
+      };
+    }
+    if (mode === "pct") {
+      // Múltiplo de 20 garante resultado inteiro para 10/20/25/50% de desconto.
+      const original = ri(r, 5, 30) * 20, pct = pickOf(r, [10, 20, 25, 50]);
+      const desc = (original * pct) / 100, finalVal = original - desc;
+      return {
+        prompt: `🏷️ Um tênis custa <b>R$ ${original}</b> e tem <b>${pct}% de desconto</b>. Quanto você vai pagar?`,
+        answer: finalVal,
+        steps: [
+          { text: `1º passo: Calcule o desconto: ${pct}% de ${original} = (${pct} × ${original}) ÷ 100 = R$ ${desc}.` },
+          { text: `2º passo: Subtraia do preço: ${original} − ${desc} = R$ ${finalVal}.` },
+        ],
+        tier: 3,
+      };
+    }
+    if (mode === "pow") {
+      const base = ri(r, 2, 6), exp = ri(r, 2, 4), ans = base ** exp;
+      return {
+        prompt: `⚡ Potenciação: Quanto é <b>${base}<sup>${exp}</sup></b>?`,
+        answer: ans,
+        steps: [{ text: `${base} elevado a ${exp} significa multiplicar o ${base} por ele mesmo ${exp} vezes: ${Array(exp).fill(base).join(" × ")} = ${ans}.` }],
+        tier: 3,
+      };
+    }
+    if (mode === "change") {
+      // 1º e 2º ano: só + e −
+      const had = g === 1 ? ri(r, 11, 20) : ri(r, 40, 99);
+      const spent = g === 1 ? ri(r, 2, 9) : ri(r, 11, 39);
+      return {
+        prompt: `🛒 Você tinha <b>R$ ${had}</b> e gastou <b>R$ ${spent}</b>. Quanto sobrou?`,
+        answer: had - spent,
+        steps: [{ text: `Sobrou o que você tinha menos o que gastou: R$ ${had} − R$ ${spent} = R$ ${had - spent}.` }],
+        tier: 3,
+      };
+    }
+    if (mode === "shop") {
+      const qtd = ri(r, 3, 7), preco = g === 3 ? ri(r, 2, 9) : ri(r, 5, 19), total = qtd * preco;
+      // Cédulas reais (20/50/100/200), sempre maior que o total.
+      const nota = [20, 50, 100, 200].find((n) => n > total) ?? 200, troco = nota - total;
+      return {
+        prompt: `🛒 Você comprou <b>${qtd} cadernos de R$ ${preco}</b> cada e pagou com uma nota de <b>R$ ${nota}</b>. Qual foi o troco?`,
+        answer: troco,
+        steps: [
+          { text: `1º passo: Calcule o gasto total: ${qtd} × R$ ${preco} = R$ ${total}.` },
+          { text: `2º passo: Subtraia da nota de pagamento: R$ ${nota} − R$ ${total} = R$ ${troco}.` },
+        ],
+        tier: 3,
+      };
+    }
+    // sequência (1º ano: termos pequenos, sempre até 20)
+    const step = g === 1 ? ri(r, 2, 4) : g === 2 ? ri(r, 2, 9) : ri(r, 3, 9);
+    const start = g === 1 ? ri(r, 1, 4) : ri(r, 2, 11);
+    const seq = [start, start + step, start + 2 * step, start + 3 * step], ans = start + 4 * step;
+    return {
+      prompt: `🧩 Descubra o próximo número da sequência: <b>${seq.join(", ")}, ?</b>`,
+      answer: ans,
+      steps: [
+        { text: `Observe o padrão: os números aumentam de ${step} em ${step}.` },
+        { text: `Próximo termo: ${seq[3]} + ${step} = ${ans}.` },
+      ],
+      tier: 3,
+    };
+  }
+
+  // --- NÍVEL 2 (Desafio): número escondido em contas das operações da própria fase ---
+  if (tier >= 2) {
+    const kinds: string[] = [];
+    if (st.ops.includes("add")) kinds.push("add");
+    if (st.ops.includes("sub")) kinds.push("sub");
+    if (st.ops.includes("add") && st.ops.includes("sub")) kinds.push("three");
+    if (st.ops.includes("mul")) kinds.push("factor");
+    if (st.ops.includes("div")) kinds.push("divisor");
+    const kind = pickOf(r, kinds);
+    if (kind === "add") {
+      const [a, b] = addPair(r, st), sum = a + b;
+      return {
+        prompt: `⭐ Descubra o número que vai no ${BOX}:<br><b>${fmt(a)} + ${BOX} = ${fmt(sum)}</b>`,
+        answer: b,
+        steps: [
+          { text: `1º passo: Para descobrir o somador que falta, faça a operação inversa (subtração).` },
+          { text: `2º passo: ${fmt(sum)} − ${fmt(a)} = ${fmt(b)}. Logo, o número que falta é ${fmt(b)}.` },
+        ],
+        tier: 2,
+      };
+    }
+    if (kind === "sub") {
+      const [a, b] = subPair(r, st), diff = a - b;
+      return {
+        prompt: `⭐ Descubra o número que vai no ${BOX}:<br><b>${BOX} − ${fmt(b)} = ${fmt(diff)}</b>`,
+        answer: a,
+        steps: [
+          { text: `1º passo: Para achar o total inicial, some o resultado ao valor que foi tirado.` },
+          { text: `2º passo: ${fmt(diff)} + ${fmt(b)} = ${fmt(a)}. Logo, o número que falta é ${fmt(a)}.` },
+        ],
+        tier: 2,
+      };
+    }
+    if (kind === "three") {
+      const [a, ans] = addPair(r, st);
+      const c = ri(r, 1, a + ans), res = a + ans - c;
+      return {
+        prompt: `⭐ Qual número completa a expressão?<br><b>${fmt(a)} + ${BOX} − ${fmt(c)} = ${fmt(res)}</b>`,
+        answer: ans,
+        steps: [
+          { text: `1º passo: Deixe o bloco da soma isolado: ${fmt(a)} + ⬜ = ${fmt(res)} + ${fmt(c)} = ${fmt(res + c)}.` },
+          { text: `2º passo: Subtraia ${fmt(a)}: ⬜ = ${fmt(res + c)} − ${fmt(a)} = ${fmt(ans)}.` },
+        ],
+        tier: 2,
+      };
+    }
+    if (kind === "factor") {
+      const [a, ans] = mulPair(r, st), prod = a * ans;
+      return {
+        prompt: `⭐ Descubra o fator que vai no ${BOX}:<br><b>${fmt(a)} × ${BOX} = ${fmt(prod)}</b>`,
+        answer: ans,
+        steps: [
+          { text: `1º passo: Operação inversa da multiplicação (divisão).` },
+          { text: `2º passo: ${fmt(prod)} ÷ ${fmt(a)} = ${fmt(ans)}. Logo, o número que falta é ${fmt(ans)}.` },
+        ],
+        tier: 2,
+      };
+    }
+    const [b, ans] = divPair(r, st), a = b * ans;
+    return {
+      prompt: `⭐ Descubra o divisor no ${BOX}:<br><b>${fmt(a)} ÷ ${BOX} = ${fmt(ans)}</b>`,
+      answer: b,
+      steps: [
+        { text: `1º passo: Para achar por quanto dividimos, faça a divisão do total pelo quociente.` },
+        { text: `2º passo: ${fmt(a)} ÷ ${fmt(ans)} = ${fmt(b)}. Logo, o número que falta é ${fmt(b)}.` },
+      ],
+      tier: 2,
+    };
+  }
+
+  // --- NÍVEL 1 (Fundamentos): conta direta; "número escondido" em ≤ 30% (1º e 2º ano) ou ~60% ---
+  const op = pickOf(r, st.ops);
+  const varType = r();
+  const direct = g <= 2 ? 0.7 : 0.4;       // abaixo disso: conta direta
+  const second = (direct + 1) / 2;          // [direct, second): 1º termo escondido; depois: 2º termo
+  const mode = varType < direct ? 0 : varType < second ? 1 : 2;
+
+  if (op === "add") {
+    const [a, b] = addPair(r, st), total = a + b;
+    if (mode === 2) {
+      return {
+        prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} + ${BOX} = ${fmt(total)}</b>`,
+        answer: b,
+        steps: [
+          { text: `Para descobrir o número que falta na soma, subtraia o primeiro do total: ${fmt(total)} − ${fmt(a)} = ${fmt(b)}.` },
+          { text: `Logo: ${fmt(a)} + ${fmt(b)} = ${fmt(total)}.` },
+        ],
+        tier: 1,
+      };
+    }
+    if (mode === 1) {
+      return {
+        prompt: `Qual número completa o ${BOX}?<br><b>${BOX} + ${fmt(b)} = ${fmt(total)}</b>`,
+        answer: a,
+        steps: [
+          { text: `Para descobrir o primeiro somador, subtraia ${fmt(b)} do total: ${fmt(total)} − ${fmt(b)} = ${fmt(a)}.` },
+          { text: `Logo: ${fmt(a)} + ${fmt(b)} = ${fmt(total)}.` },
+        ],
+        tier: 1,
+      };
+    }
+    return { prompt: `${fmt(a)} + ${fmt(b)} = ${BOX}`, answer: total, steps: addSubSteps(a, b, "add"), visual: st.d === 1 ? dots(a, "a") + dots(b, "b") : undefined, tier: 1 };
+  }
+
+  if (op === "sub") {
+    const [a, b] = subPair(r, st), diff = a - b;
+    if (mode === 2) {
+      return {
+        prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} − ${BOX} = ${fmt(diff)}</b>`,
+        answer: b,
+        steps: [
+          { text: `Para descobrir quanto foi tirado de ${fmt(a)} para sobrar ${fmt(diff)}, subtraia: ${fmt(a)} − ${fmt(diff)} = ${fmt(b)}.` },
+          { text: `Logo: ${fmt(a)} − ${fmt(b)} = ${fmt(diff)}.` },
+        ],
+        tier: 1,
+      };
+    }
+    if (mode === 1) {
+      return {
+        prompt: `Qual número completa o ${BOX}?<br><b>${BOX} − ${fmt(b)} = ${fmt(diff)}</b>`,
+        answer: a,
+        steps: [
+          { text: `Para achar o valor inicial, some o resultado ao que foi tirado: ${fmt(diff)} + ${fmt(b)} = ${fmt(a)}.` },
+          { text: `Logo: ${fmt(a)} − ${fmt(b)} = ${fmt(diff)}.` },
+        ],
+        tier: 1,
+      };
+    }
+    return { prompt: `${fmt(a)} − ${fmt(b)} = ${BOX}`, answer: diff, steps: addSubSteps(a, b, "sub"), visual: st.d === 1 ? dots(a) : undefined, tier: 1 };
+  }
+
+  if (op === "mul") {
+    const [a, b] = mulPair(r, st), prod = a * b;
+    if (mode === 2) {
+      return {
+        prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} × ${BOX} = ${fmt(prod)}</b>`,
+        answer: b,
+        steps: [
+          { text: `Operação inversa da multiplicação: divida ${fmt(prod)} ÷ ${fmt(a)} = ${fmt(b)}.` },
+          { text: `Logo: ${fmt(a)} × ${fmt(b)} = ${fmt(prod)}.` },
+        ],
+        tier: 1,
+      };
+    }
+    if (mode === 1) {
+      return {
+        prompt: `Qual número completa o ${BOX}?<br><b>${BOX} × ${fmt(b)} = ${fmt(prod)}</b>`,
+        answer: a,
+        steps: [
+          { text: `Operação inversa da multiplicação: divida ${fmt(prod)} ÷ ${fmt(b)} = ${fmt(a)}.` },
+          { text: `Logo: ${fmt(a)} × ${fmt(b)} = ${fmt(prod)}.` },
+        ],
+        tier: 1,
+      };
+    }
+    return { prompt: `${fmt(a)} × ${fmt(b)} = ${BOX}`, answer: prod, steps: mulSteps(a, b), tier: 1 };
+  }
+
+  const [b, q] = divPair(r, st), a = b * q;
+  if (mode === 2) {
+    return {
+      prompt: `Qual número completa o ${BOX}?<br><b>${fmt(a)} ÷ ${BOX} = ${fmt(q)}</b>`,
+      answer: b,
+      steps: [
+        { text: `Para achar o divisor: divida ${fmt(a)} ÷ ${fmt(q)} = ${fmt(b)}.` },
+        { text: `Logo: ${fmt(a)} ÷ ${fmt(b)} = ${fmt(q)}.` },
+      ],
+      tier: 1,
+    };
+  }
+  if (mode === 1) {
+    return {
+      prompt: `Qual número completa o ${BOX}?<br><b>${BOX} ÷ ${fmt(b)} = ${fmt(q)}</b>`,
+      answer: a,
+      steps: [
+        { text: `Operação inversa da divisão: multiplique ${fmt(q)} × ${fmt(b)} = ${fmt(a)}.` },
+        { text: `Logo: ${fmt(a)} ÷ ${fmt(b)} = ${fmt(q)}.` },
+      ],
+      tier: 1,
+    };
+  }
+  return { prompt: `${fmt(a)} ÷ ${fmt(b)} = ${BOX}`, answer: q, steps: divSteps(a, b, q, 0), tier: 1 };
 }
 
 /** Ordem de cada série: primeiro os números (contar antes de calcular), depois
