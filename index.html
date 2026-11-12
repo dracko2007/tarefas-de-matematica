@@ -29,6 +29,7 @@
       </button>
       <div id="profile-switcher-menu" class="profile-switcher-menu" hidden role="menu"></div>
     </div>
+    <button id="btn-sound" class="icon-btn" title="Som liga/desliga" aria-label="Som liga/desliga">🔊</button>
     <button id="btn-manage-profiles" class="icon-btn" title="Gerenciar perfis" aria-label="Gerenciar perfis">⚙</button>
     <span id="hud-xp" class="chip" title="XP total">XP 0</span>
     <span id="hud-hearts" class="chip hearts" hidden></span>
@@ -438,6 +439,7 @@
       <button id="btn-parent-dash" class="big-btn">📊 Dashboard &amp; Gráficos</button>
       <button id="btn-open-contest" class="big-btn alt">🏆 Campeonato</button>
       <button id="btn-change-pin" class="ghost-btn">Alterar PIN</button>
+      <label class="muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="chk-gamma"> Tom de foco 40 Hz nas lições (fones; benefício não comprovado)</label>
       <button id="btn-admin-close-study" class="danger-btn">Fechar modo estudo</button>
     </div>
     <div id="parent-list"></div>
@@ -490,7 +492,7 @@
       <div class="prestart-info-item">
         <span class="info-icon">❤️</span>
         <span class="info-label">Vidas</span>
-        <b class="info-val">5 vidas</b>
+        <b id="prestart-lives" class="info-val">5 vidas</b>
       </div>
     </div>
 
@@ -545,7 +547,6 @@
 </div>
 
 <canvas id="fx-canvas" style="position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:99999;"></canvas>
-<button id="btn-sound" class="sound-fab" title="Som liga/desliga" aria-label="Som liga/desliga" aria-pressed="true">🔊</button>
 <script src="app.js"></script>
 </body>
 </html>

@@ -647,11 +647,7 @@ input[type=range]{accent-color:var(--pri)}
 .yt-allow-row .muted{font-size:.8rem;font-family:monospace}
 
 /* ---- botão de som fixo ---- */
-.sound-fab{
-  position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:60;width:56px;height:56px;
-  border-radius:50%;border:none;font-size:1.5rem;background:var(--card);
-  box-shadow:var(--shadow);cursor:pointer;
-}
+/* (o botão de som agora fica na barra superior: antes flutuava sobre botões e alternativas) */
 
 /* ---- painel dos pais: extras ---- */
 .goal-edit{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--muted);font-weight:700;flex-wrap:wrap}
@@ -830,12 +826,14 @@ input[type="date"].age-input{width:160px;min-width:160px;font-family:inherit;fon
   top: 0; left: 0; width: 100vw; height: 100vh;
   background: rgba(0, 0, 0, 0.8);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
+  overflow-y: auto;            /* celular pequeno: o cartão rola em vez de cortar o topo */
   z-index: 9999;
   padding: 16px;
 }
 .prestart-card {
+  margin: auto;
   background: var(--card);
   border-radius: 24px;
   padding: 26px 28px;
@@ -1422,3 +1420,20 @@ input[type="date"].age-input{width:160px;min-width:160px;font-family:inherit;fon
 .tab-grid th{background:var(--blue-50);color:var(--blue-dark)}
 .tab-grid td.row-on{background:#ffe8cc}
 .tab-grid td.sq{color:var(--purple)}
+
+/* ---- lição em tela pequena: cabeçalho enxuto e alternativas visíveis sem rolar ---- */
+@media (max-width:640px), (max-height:700px){
+  body.in-lesson #topbar .profile-switcher,
+  body.in-lesson #topbar #btn-manage-profiles,
+  body.in-lesson #topbar #btn-focus-cam-toggle,
+  body.in-lesson #topbar #hud-prize,
+  body.in-lesson #topbar #hud-xp{display:none}
+  body.in-lesson #topbar{padding-top:calc(6px + env(safe-area-inset-top));padding-bottom:6px}
+  body.in-lesson main{padding-top:8px}
+  body.in-lesson .lesson-head{margin-bottom:8px;gap:8px}
+  body.in-lesson #q-card{padding:12px}
+  body.in-lesson #q-prompt{font-size:1.8rem;margin:4px 0}
+  body.in-lesson #q-choices{gap:8px;margin-top:10px}
+  body.in-lesson .choice{font-size:1.25rem;padding:10px 6px}
+  body.in-lesson .q-actions{margin-top:8px}
+}

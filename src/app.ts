@@ -568,8 +568,10 @@ function warmUpAudio() {
 function setGammaIndicator(on: boolean) {
   for (const el of document.querySelectorAll<HTMLElement>(".gamma-indicator")) el.hidden = !on;
 }
+const GAMMA_KEY = "shougaku_gamma_v1";
+let gammaOn = localStorage.getItem(GAMMA_KEY) === "1"; // tom de 40 Hz: desligado por padrão
 function startGamma() {
-  if (!soundOn || gammaNodes) return;
+  if (!soundOn || !gammaOn || gammaNodes) return;
   try {
     const ac = actx();
     const master = ac.createGain(); master.gain.value = 0.06; master.connect(ac.destination);
@@ -638,7 +640,26 @@ function syncChallengeInput() {
 
 /* ---------------- util ---------------- */
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-function show(id: string) {
+/* Histórico: o botão voltar do aparelho volta ao início em vez de fechar o app. */
+let currentScreen = "screen-home";
+let histDepth = 0, histSuppress = 0;
+function histResetToHome() {
+  if (histDepth <= 0) return;
+  const n = histDepth;
+  histDepth = 0; histSuppress++;
+  history.go(-n);
+}
+window.addEventListener("popstate", () => {
+  if (histSuppress > 0) { histSuppress--; return; }
+  histDepth = Math.max(0, histDepth - 1);
+  if (currentScreen !== "screen-home") { cleanupAll(); renderHome(); show("screen-home", true); }
+  else histResetToHome();
+});
+function show(id: string, fromHistory = false) {
+  if (id === "screen-home") { if (!fromHistory) histResetToHome(); else histResetToHome(); }
+  else if (id !== currentScreen) { history.pushState({ s: id }, ""); histDepth++; }
+  currentScreen = id;
+  document.body.classList.toggle("in-lesson", id === "screen-lesson");
   for (const s of document.querySelectorAll(".screen")) (s as HTMLElement).hidden = true;
   const el = $(id);
   el.hidden = false;
@@ -804,6 +825,13 @@ document.addEventListener("click", (ev) => {
 });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeProfileSwitcher(); });
 $("btn-manage-profiles").onclick = () => openProfilesManager();
+const chkGamma = $("chk-gamma") as HTMLInputElement;
+chkGamma.checked = gammaOn;
+chkGamma.onchange = () => {
+  gammaOn = chkGamma.checked;
+  localStorage.setItem(GAMMA_KEY, gammaOn ? "1" : "0");
+  if (!gammaOn) stopGamma();
+};
 $("btn-sound").onclick = () => {
   soundOn = !soundOn;
   localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0");
@@ -1079,7 +1107,7 @@ function renderMap(grade: number, chosenTier?: number) {
     row.innerHTML = `
       <span class="phase-num">${ph.index}</span>
       <span class="phase-info">
-        <span class="name">${topicName(ph.topicId)}</span><br>
+        <span class="name">✏️ Exercícios</span><br>
         <span class="sub">${ph.qpp} questões${P.bestTime[ph.id] ? ` • recorde ${fmtT(P.bestTime[ph.id])}` : ""}${ph.tier > 1 ? ` • ${ph.tier === 3 ? "2x XP" : "+50% XP"}` : ""}</span>
       </span>
       <span class="phase-stars">${"★".repeat(stars)}<span style="color:#dee2e6">${"★".repeat(3 - stars)}</span></span>`;
@@ -1140,6 +1168,8 @@ interface PreStartConfig {
   subtitle: string;
   qCount: number;
   tier: number;
+  /** vidas da sessão; 0 = treino sem vidas (o item some do modal). Padrão: 5. */
+  lives?: number;
   onConfirm: () => void;
   onCancel?: () => void;
   /** se presente, mostra o botão "Rever a aula" */
@@ -1199,6 +1229,9 @@ function openPreStartModal(cfg: PreStartConfig) {
   $("prestart-title").textContent = cfg.title;
   $("prestart-subtitle").textContent = cfg.subtitle;
   $("prestart-qcount").textContent = String(cfg.qCount);
+  const livesEl = $("prestart-lives");
+  (livesEl.parentElement as HTMLElement).hidden = cfg.lives === 0;
+  livesEl.textContent = `${cfg.lives ?? 5} vidas`;
   $("prestart-tier").textContent = cfg.tier === 3 ? "👑 Nível 3 (Mestre)" : cfg.tier === 2 ? "🔥 Nível 2 (Desafio)" : "⭐ Nível 1 (Fundamentos)";
 
   const timeInput = $("prestart-time-input") as HTMLInputElement;
@@ -1449,6 +1482,7 @@ function startPractice(topicId: string) {
     title: topicName(topicId),
     subtitle: `Treino de Reforço (${SUBJECTS.find(s => s.id === (subjectId ?? CURRENT_SUBJ))?.label ?? "Estudos"})`,
     qCount: queue.length,
+    lives: 0,
     tier,
     onConfirm: () => {
       beginLesson({
@@ -1477,6 +1511,7 @@ function startSmartPractice() {
     title: "🧠 Treino Inteligente",
     subtitle: "Revisão adaptativa focada em pontos de atenção",
     qCount: queue.length,
+    lives: 0,
     tier: 1,
     onConfirm: () => {
       beginLesson({

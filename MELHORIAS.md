@@ -226,19 +226,12 @@ Marcação das evidências: **[testado]** = reproduzido rodando o app; **[códig
 - Pausa obrigatória zera depois de 15 min de descanso.
 - Pendente: retorno decrescente por tópico repetido (o teto diário já impede a "fabricação" de celular).
 
-### P1-7. Telas [testado]
-- **Beco sem saída:** ao terminar a aula, o modal de preparação abre por cima; "⬅️ Voltar" deixa a criança
-  numa aula morta, onde "Sair da aula" e "Próximo" não fazem nada. `startPhase` não passa `onCancel`
-  (`app.ts:1366-1382`): o cancelar deve voltar ao mapa.
-- **Celular pequeno:** em 360×640 o cabeçalho ocupa 216 px e as alternativas ficam fora da tela em 6 de 6
-  questões (em 390×844, 2 de 6). Durante a lição: cabeçalho compacto (vidas, progresso, sair), esconder
-  perfil/meta/câmera, alternativas em grade 2×2 visíveis sem rolar. Em 360×640 o topo do modal de preparação é cortado.
-- O botão de som flutuante cobre "📖 Aula" na Tabuada e alternativas na lição: mover para a barra superior.
-- O modal mostra "5 vidas" em treinos que não têm vidas. "Repitir fase" → "Repetir fase" (`index.html:311`).
-- No mapa, cada fase repete o nome do tópico (cabeçalho + linha): unificar.
-- O botão voltar do Android fecha o app: usar a History API por tela.
-- Tom binaural de 40 Hz toca em toda lição com o som ligado (`app.ts:1112`, `2619`); a base científica citada
-  no comentário não é sobre estudo infantil. Tornar opcional, desligado por padrão, separado dos efeitos.
+### P1-7. Telas — FEITO
+- Cancelar o modal depois da aula volta ao mapa; lição em tela pequena com cabeçalho enxuto (só início, som, vidas e
+  tempo) e as 4 alternativas visíveis sem rolar em 360×640; botão de som na barra superior; modal rola em vez de cortar o topo;
+  treinos sem vidas não mostram "5 vidas"; "Repetir fase"; mapa sem nome de tópico repetido ("✏️ Exercícios");
+  botão voltar do aparelho leva ao início (History API); tom de 40 Hz desligado por padrão, com opção no Painel Pai&Mãe.
+- Pendente: alternativas em grade 2×2 no celular (hoje 1 coluna abaixo de 480 px, mas cabem).
 
 ---
 
