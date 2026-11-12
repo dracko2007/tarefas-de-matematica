@@ -174,6 +174,7 @@ export function startPhase(phase: Phase) {
     onCancel: backToMap,
     onConfirm: () => {
       S.P.lastPos = { subj: S.CURRENT_SUBJ, grade: phase.grade, tier: phase.tier, phaseId: phase.id, ts: Date.now() };
+      save(); // grava já: se a aba fechar no meio da fase, o "Continuar" já aponta para ela
       beginLesson({
         phase, practiceTopicId: null,
         queue: [...queue],
