@@ -399,7 +399,7 @@ export function answer(choice: string, btn: HTMLButtonElement) {
     fb.className = "ok";
     fb.hidden = false;
     save(); // grava a cada resposta: abandonar a lição não perde mais o progresso
-    setTimeout(() => { S.L!.qi++; S.L!.pendingRequeue = null; renderQuestion(); }, 850);
+    setTimeout(() => { if (!S.L) return; /* saiu da lição antes do aviso de acerto terminar */ S.L.qi++; S.L.pendingRequeue = null; renderQuestion(); }, 850);
   } else {
     S.L.mistakes++;
     S.L.failedOnce.add(q.id);
