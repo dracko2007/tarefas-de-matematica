@@ -376,6 +376,8 @@ const STATIC_FILES = new Map([
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
   ['/icon-192.png', ['icon-192.png', 'image/png']],
   ['/icon-512.png', ['icon-512.png', 'image/png']],
+  ['/icon-maskable-512.png', ['icon-maskable-512.png', 'image/png']],
+  ['/robots.txt', ['robots.txt', 'text/plain; charset=utf-8']],
   ['/mario-world.html', ['mario-world.html', 'text/html; charset=utf-8']],
   ['/three.module.min.js', ['three.module.min.js', 'text/javascript; charset=utf-8']],
   ['/favicon.ico', ['icon.svg', 'image/svg+xml']],

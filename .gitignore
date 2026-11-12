@@ -9,5 +9,4 @@ data/students.json
 # dados dos alunos e progresso (não vão para o GitHub nem para a Vercel)
 data/
 .claude/settings.local.json
-mario-world.html
-three.module.min.js
+dist-site/

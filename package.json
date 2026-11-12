@@ -9,7 +9,8 @@
     "start": "node server.js",
     "dev": "node server.js & npm run watch",
     "build:test": "esbuild src/pipeline.test.ts --bundle --format=esm --platform=node --outfile=dist/pipeline.test.mjs",
-    "test": "npm run build:test && node --test dist/pipeline.test.mjs"
+    "test": "npm run build:test && node --test dist/pipeline.test.mjs",
+    "build:site": "npm run build && node scripts/build-site.mjs"
   },
   "engines": {
     "node": ">=18"
