@@ -205,22 +205,15 @@ Marcação das evidências: **[testado]** = reproduzido rodando o app; **[códig
   existe (Matemática). Várias fases de leitura têm só 8–9 questões enquanto a tela promete 20: mostrar o
   número real antes de gerar, ou ampliar os bancos.
 
-### P1-5. Professor Virtual repete a mesma questão [testado]
-- **Fato:** no site, uma sessão de 12 questões de "1º ano · Formas geométricas" teve 4 distintas; uma apareceu
-  6 vezes seguidas. Gerando sessões de 20 para as 144 combinações série/tópico/nível, 43 têm questão
-  repetida (24 das 72 do 1º ao 6º ano). Causas:
-  1. `generateBankExercises` completa o lote com cópias do mesmo exemplo (`src/professorBank.ts:81-83`).
-  2. `validateExercise` reprova exercícios corretos (`src/professorRules.js:819-822` e `889-990`):
-     `RE_VAR_OP`/`RE_EQ_VAR` tratam unidade seguida de "=" como álgebra ("1 L = 1000 mL", "3 m = 300 cm") e
-     `RE_POWER` barra "a² + b²". Resultado: 100% reprovado em 5º Volume N3 e 9º Pitágoras N1/N2; ~50% em
-     2º Comprimento N3. O limite numérico barra "30" (minutos) no 1º Horas N2 (100% reprovado) e "360" graus
-     no 4º Ângulos N1.
-  3. Geradores com 2 a 7 variações: g1t2, g2t3, g3t2 N1, g4t1, g5t1, g5t2 N1, g6t2, g8t3 N1, g12t3.
-- **Fazer:** corrigir as regex (ignorar letras de unidade após número; liberar a fórmula no tópico de
-  Pitágoras) e os limites de hora/ângulo; nunca repetir dentro da sessão (encurtar a sessão se faltar);
-  ampliar os geradores citados para ≥ 20 variações por nível. Enunciados vindos da IA entram por `innerHTML`
-  sem limpeza (`toProblems` em `src/professorLLM.ts`): permitir só `<b>`.
-- **Pronto quando:** teste: para toda série/tópico/nível, lote de 20 sem repetição e ≥ 12 enunciados distintos.
+### P1-5. Professor Virtual repete a mesma questão — FEITO (parcial no 7º–12º ano)
+- **Feito:** validador não confunde mais unidade com variável ("1 L = 1000 mL", "3 m = 300 cm"), aceita minutos
+  no relógio e 360° na volta completa, e Pitágoras pode usar letras; o banco não preenche o lote com cópias
+  (sessão curta em vez de repetida); a adaptação durante a sessão e a reposição da IA não repetem enunciado
+  (`avoid`/`exclude`); enunciado da IA só aceita `<b>`; geradores do 1º ao 6º ano (Formas, Figuras planas,
+  Perímetro, Ângulos, Frações, Volume, Círculo, Frações e decimais, Horas) e dois do 11º–12º ano ganharam
+  variações. Medido: todo tópico do 1º ao 6º ano tem ≥ 12 questões distintas por nível; sessão real no site: 12 de 12.
+- **Falta (7º–12º ano, 8 combinações com 7–10 variações):** g8t3 N1, g9t2 N1/N2, g10t2 N1, g11t0 N1/N2,
+  g11t1 N3, g12t1 N3. Sessão de 8 funciona; a de 12 ou 20 sai um pouco mais curta.
 
 ### P1-6. Regras de XP, meta e tempo [código; itens marcados foram testados]
 - **Meta diária invertida:** `autoDailyGoalFor` (`app.ts:372-378`) = `tempoMédio × 50 × 10 / minutosDeFoco`.

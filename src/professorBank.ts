@@ -21,7 +21,12 @@ export interface BankRequest {
   count: number;
   /** presente = saída determinística (usado nos testes e no prefetch por tópico) */
   seed?: number;
+  /** enunciados que já estão na sessão: o banco não os repete */
+  exclude?: readonly string[];
 }
+
+/** enunciado normalizado, para comparar sem se perder em espaços e maiúsculas */
+export const normPrompt = (p: string): string => p.replace(/\s+/g, " ").trim().toLowerCase();
 
 export function bankTopicKey(grade: number, topicIndex: number): string {
   return `g${grade}t${topicIndex}`;
@@ -60,6 +65,7 @@ export function generateBankExercises(req: BankRequest): BankExercise[] {
   if (gen) {
     const rnd: Rnd = mulberry32(req.seed ?? ((Math.random() * 0xffffffff) >>> 0));
     const seen = new Set<string>();
+    const excluded = new Set((req.exclude ?? []).map(normPrompt));
     const maxAttempts = count * 12;
     for (let attempt = 0; attempt < maxAttempts && out.length < count; attempt++) {
       let ex: BankExercise;
@@ -70,16 +76,19 @@ export function generateBankExercises(req: BankRequest): BankExercise[] {
       }
       if (validateExercise(ex, grade, topicIndex, level).ok === false) continue;
       const key = `${ex.prompt.replace(/\s+/g, " ").trim().toLowerCase()}|${ex.answer}`;
-      if (seen.has(key)) continue;
+      if (seen.has(key) || excluded.has(normPrompt(ex.prompt))) continue;
       seen.add(key);
       out.push(ex);
     }
   }
 
-  // Tópico sem gerador ou com poucas variações possíveis: completa com o exemplo
-  // resolvido do descritor em vez de devolver lote curto.
+  // Sem variações suficientes: acrescenta UMA vez o exemplo resolvido do tópico (se ainda
+  // não estiver no lote) e devolve o lote mais curto — repetir a mesma questão não avalia ninguém.
   const sample = exampleFor(grade, topicIndex);
-  if (!sample) return out;
-  while (out.length < count) out.push({ ...sample });
+  if (sample && out.length < count) {
+    const key = normPrompt(sample.prompt);
+    const taken = new Set([...out.map((e) => normPrompt(e.prompt)), ...(req.exclude ?? []).map(normPrompt)]);
+    if (!taken.has(key)) out.push({ ...sample });
+  }
   return out;
 }

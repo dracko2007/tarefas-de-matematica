@@ -2845,7 +2845,7 @@ async function refillProfessorQueue() {
     // Compõe só o que a IA entregou: o banco não precisa gerar completadores
     // que seriam descartados na linha seguinte.
     const aiOnly = { ...ctx, count: Math.min(pending.length, fetched.exercises.length) };
-    const { exercises } = composeQueue(aiOnly, fetched.exercises);
+    const { exercises } = composeQueue(aiOnly, fetched.exercises, after.queue.map(q => q.prompt));
     const fresh = toProblems(exercises, grade, topic, level).filter(p => p.source === "ia");
     if (!fresh.length) return;
     // A fila andou durante a espera da rede: recalcula os alvos agora.
@@ -3202,7 +3202,7 @@ function adaptProfessorLevel(ok: boolean, seconds: number) {
     const topic = L.profTopic ?? CURRICULUM[grade].topics[topicIndex];
     const { exercises } = composeQueue({
       studentName: ACTIVE.name, grade, topicIndex, topic, level: res.level, age, count: slots.length
-    }, []);
+    }, [], L.queue.map(q => q.prompt));
     const fresh = toProblems(exercises, grade, topic, res.level);
     for (let i = 0; i < fresh.length && i < slots.length; i++) L.queue[slots[i]] = fresh[i];
   }

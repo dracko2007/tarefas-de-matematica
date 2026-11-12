@@ -39,6 +39,7 @@ import {
   SESSION_SIZES,
   DEFAULT_SESSION_SIZE,
   type ProfessorExercise,
+  cleanAiHtml,
   type AnswerLog,
 } from "./professorLLM";
 import { generateBankExercises, bankTopicKey } from "./professorBank";
@@ -727,5 +728,39 @@ describe("matemática — contas dentro do que cada série estuda", () => {
     assert.ok(maxOf("g1-n1") <= 10 && maxOf("g1-n2") <= 10);
     assert.ok(maxOf("g1-n3") <= 20 && maxOf("g1-n4") <= 20);
     assert.ok(maxOf("g1-n5") <= 100);
+  });
+});
+
+describe("Professor Virtual — sessão sem questão repetida", () => {
+  const strip = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  test("1º ao 6º ano: sessão de 12 completa, sem repetir enunciado, em todo tópico e nível", () => {
+    for (let grade = 1; grade <= 6; grade++) {
+      for (let topic = 0; topic < 4; topic++) {
+        for (const level of [1, 2, 3]) {
+          for (const seed of [1, 2, 3]) {
+            const exs = generateBankExercises({ grade, topicIndex: topic, level, count: 12, seed: seed * 977 });
+            const prompts = exs.map((e) => strip(e.prompt));
+            const where = `${grade}º t${topic} N${level}`;
+            assert.equal(prompts.length, 12, `${where}: sessão curta (${prompts.length})`);
+            assert.equal(new Set(prompts).size, 12, `${where}: enunciado repetido`);
+          }
+        }
+      }
+    }
+  });
+  test("o validador aceita unidade depois de número e fórmula de Pitágoras", () => {
+    const ok = (prompt: string, answer: string, choices: string[], grade: number, topic: number, level: number) =>
+      validateExercise({ prompt, answer, choices, steps: ["passo"] }, grade, topic, level).ok;
+    assert.ok(ok("Uma garrafa tem 6 L. Quantos mililitros são? (1 L = 1000 mL)", "6000 mL", ["6000 mL", "600 mL", "60 mL", "6 mL"], 5, 2, 3));
+    assert.ok(ok("Uma corda de 3 m foi cortada em 130 cm. Quanto sobrou em cm? (1 m = 100 cm)", "170 cm", ["170 cm", "130 cm", "300 cm", "70 cm"], 2, 2, 3));
+    assert.ok(ok("Um triângulo retângulo tem catetos de 6 cm e 8 cm. Quanto mede a hipotenusa?", "10 cm", ["10 cm", "14 cm", "12 cm", "9 cm"], 9, 2, 1));
+    assert.equal(ok("Resolva 2x + 9 = 17. Quanto vale x?", "4", ["4", "3", "5", "6"], 3, 0, 1), false, "álgebra continua proibida no 3º ano");
+  });
+});
+
+describe("Professor Virtual — enunciado da IA", () => {
+  test("só <b> passa; script, imagens e atributos são removidos", () => {
+    assert.equal(cleanAiHtml("Quanto é <b>2</b> + 3? <img src=x onerror=alert(1)><script>x()</script>"), "Quanto é <b>2</b> + 3? x()");
+    assert.equal(cleanAiHtml("3 < 5 e 7 > 2"), "3 < 5 e 7 > 2");
   });
 });

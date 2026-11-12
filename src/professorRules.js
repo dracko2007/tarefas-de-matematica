@@ -238,7 +238,7 @@ reg(4, [
     "Ângulos",
     "geometria",
     "",
-    [180, 360, 360],
+    [360, 360, 360],
     "Reconhecer e medir ângulos reto, agudo e obtuso, sempre em graus inteiros com o símbolo °.",
     {
       prompt: "Um ângulo reto mede 90°. Quanto mede a metade de um ângulo reto?",
@@ -512,7 +512,7 @@ reg(9, [
   R(
     "Teorema de Pitágoras",
     "geometria",
-    "dn",
+    "dnv",
     [1000, 10000, 100000],
     "Aplicar o teorema de Pitágoras em triângulos retângulos, de preferência com ternos pitagóricos (3, 4, 5 ou 6, 8, 10).",
     {
@@ -816,7 +816,20 @@ var VAGUE_TERMS = [
 var RE_STATED_RESULT = /\d\s*[+\-−×x*÷:/]\s*\d+(?:[.,]\d+)?\s*(?:=|é|eh|equivale a|resulta em|d[áa])\s*\d/i;
 
 // Uma letra solta grudada num operador ("2x + 9", "y = 3").
-var RE_VAR_OP = /(^|[^a-zà-ú])[a-z]\s*[+\-*/=]/i;
+var RE_VAR_OP_G = /(^|[^a-zà-ú])([a-z])\s*[+\-*/=]/gi;
+// Variável de verdade ("2x + 9", "y = 3") — e não unidade depois de número ("1 L = 1000 mL", "3 m = 300 cm").
+var RE_VAR_OP = {
+  test: function (text) {
+    RE_VAR_OP_G.lastIndex = 0;
+    var m;
+    while ((m = RE_VAR_OP_G.exec(text)) !== null) {
+      var before = text.slice(0, m.index + m[1].length);
+      if (/\d\s+$/.test(before)) continue; // número, espaço, letra: unidade de medida
+      return true;
+    }
+    return false;
+  },
+};
 var RE_EQ_VAR = /=\s*[a-z](\s|$)/i;
 // Potência de variável: "x²" sim, "cm²" não (letra colada em outra letra é unidade).
 var RE_POWER = /(^|[^a-zà-ú])[xyzabn]\s*[²³]/i;
@@ -979,6 +992,7 @@ function validateExercise(ex, grade, topicIndex, level) {
   }
 
   var cap = rule.numberCap[bucketIndex(level)];
+  if (rule.kind === "horas") cap = Math.max(cap, 59); // minutos do relógio (5:30, 10 minutos)
   var allowYears = rule.kind === "calendario";
   var big = overCap(prompt, cap, allowYears);
   if (big === null) big = overCap(answer, cap, allowYears);

@@ -175,6 +175,8 @@ export async function fetchProfessorStatus(
 export function composeQueue(
   ctx: ProfessorContext,
   aiExercises: ProfessorExercise[],
+  /** enunciados já presentes na sessão (fila atual): o banco não os repete */
+  avoid: readonly string[] = [],
 ): { exercises: ProfessorExercise[]; aiCount: number } {
   const exercises: ProfessorExercise[] = [];
   for (let i = 0; i < aiExercises.length && exercises.length < ctx.count; i++) {
@@ -197,9 +199,12 @@ export function composeQueue(
       topicIndex: ctx.topicIndex,
       level: ctx.level,
       count: Math.min(20, ctx.count - exercises.length),
+      exclude: [...avoid, ...exercises.map((e) => e.prompt)],
     });
-    if (bank.length === 0) break;
-    for (const ex of bank) exercises.push({ ...ex, source: "banco" });
+    // Nunca repete enunciado na sessão: se o banco não tem mais nada novo, a sessão fica mais curta.
+    const fresh = bank;
+    if (fresh.length === 0) break;
+    for (const ex of fresh) exercises.push({ ...ex, source: "banco" });
   }
   return { exercises, aiCount };
 }
@@ -207,6 +212,11 @@ export function composeQueue(
 export function tierOf(level: number): 1 | 2 | 3 {
   const t = Math.round(Number(level) || 1);
   return (t < 1 ? 1 : t > 3 ? 3 : t) as 1 | 2 | 3;
+}
+
+/** O enunciado da IA vai para innerHTML: só <b> passa, qualquer outra tag é removida. */
+export function cleanAiHtml(text: string): string {
+  return text.replace(/<\/?(?!b>)[a-z!][^>]*>/gi, "");
 }
 
 export function toProblems(
@@ -229,7 +239,7 @@ export function toProblems(
       id: `professor-${grade}-${tier}-${Date.now()}-${i}`,
       grade,
       topicId,
-      prompt: ex.prompt,
+      prompt: ex.source === "ia" ? cleanAiHtml(ex.prompt) : ex.prompt,
       answer: Number(ex.answer) || 0,
       answerText,
       steps: ex.steps.map(text => ({ text })),

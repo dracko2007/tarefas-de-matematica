@@ -909,7 +909,18 @@ const FRAC_DEC: readonly (readonly [number, number, number])[] = [
   [1, 10, 0.1],
   [3, 10, 0.3],
   [7, 10, 0.7],
-  [1, 20, 0.05]
+  [1, 20, 0.05],
+  [9, 10, 0.9],
+  [4, 5, 0.8],
+  [3, 20, 0.15],
+  [7, 20, 0.35],
+  [9, 20, 0.45],
+  [13, 20, 0.65],
+  [1, 25, 0.04],
+  [2, 25, 0.08],
+  [3, 25, 0.12],
+  [1, 50, 0.02],
+  [3, 50, 0.06]
 ];
 
 const g4t1: BankGen = (r, level) => {
@@ -1515,30 +1526,280 @@ const g6t3: BankGen = (r, level) => {
 };
 
 /* ------------------------------------------------------------------ */
+/* variações extras: os geradores originais têm poucas combinações; estes   */
+/* são sorteados junto com eles para a sessão não repetir questão.          */
+/* ------------------------------------------------------------------ */
+
+/** sorteia entre o gerador original e as variações extras */
+function widen(base: BankGen, extras: readonly BankGen[]): BankGen {
+  return (r, level) => {
+    const all = [base, ...extras];
+    return all[Math.floor(r() * all.length)](r, level);
+  };
+}
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+const fracText = (n: number, d: number): string => {
+  const g = gcd(n, d);
+  const nn = n / g, dd = d / g;
+  return dd === 1 ? String(nn) : `${nn}/${dd}`;
+};
+
+const OBJETO_FORMA: readonly (readonly [string, string])[] = [
+  ["uma bola", "círculo"], ["uma moeda", "círculo"], ["uma roda de bicicleta", "círculo"],
+  ["a tampa de uma panela", "círculo"], ["uma folha de caderno", "retângulo"], ["uma porta", "retângulo"],
+  ["a tela de uma televisão", "retângulo"], ["um lenço dobrado", "quadrado"], ["uma janela quadrada", "quadrado"],
+  ["uma bandeirinha de festa junina", "triângulo"], ["uma placa de atenção na estrada", "triângulo"],
+];
+const FORMAS_1 = ["círculo", "quadrado", "triângulo", "retângulo"];
+
+const x1t2a: BankGen = (r) => {
+  const o = pick(r, OBJETO_FORMA);
+  return {
+    prompt: `Escolha <b>1</b> figura: qual lembra ${o[0]}?`,
+    answer: o[1],
+    choices: choiceTexts(r, o[1], FORMAS_1.filter((f) => f !== o[1])),
+    steps: [`Pense no formato de ${o[0]}.`, `Ele lembra o ${o[1]}.`]
+  };
+};
+const x1t2b: BankGen = (r) => {
+  const a = int(r, 1, 6), b = int(r, 1, 6);
+  const ans = a + b;
+  return {
+    prompt: `Em um desenho há ${plural(a, "triângulo", "triângulos")} e ${plural(b, "quadrado", "quadrados")}. Quantas figuras há ao todo?`,
+    answer: fmtInt(ans),
+    choices: choiceSet(r, ans, [a * b, ans + 1, ans - 1], fmtInt),
+    steps: ["Junte as figuras de cada tipo.", `${a} + ${b} = ${ans}.`]
+  };
+};
+const x1t2c: BankGen = (r) => {
+  const f = pick(r, [["triângulo", 3], ["quadrado", 4], ["retângulo", 4], ["círculo", 0]] as const);
+  return {
+    prompt: `Quantos lados retos tem <b>1</b> ${f[0]}?`,
+    answer: fmtInt(f[1]),
+    choices: choiceSet(r, f[1], [f[1] + 1, f[1] + 2, f[1] === 0 ? 3 : f[1] - 1], fmtInt),
+    steps: ["Conte só os lados retos, um por um.", `O ${f[0]} tem ${f[1]}.`]
+  };
+};
+
+const FIG: readonly (readonly [string, number, string])[] = [
+  ["triângulo", 3, "triângulos"], ["quadrado", 4, "quadrados"], ["pentágono", 5, "pentágonos"], ["hexágono", 6, "hexágonos"]
+];
+const FIG_NOMES: readonly (readonly [string, number])[] = [
+  ["triângulo", 3], ["quadrilátero", 4], ["pentágono", 5], ["hexágono", 6], ["heptágono", 7], ["octógono", 8]
+];
+const x2t3a: BankGen = (r) => {
+  const f = pick(r, FIG_NOMES);
+  return {
+    prompt: `Quantos cantos tem <b>1</b> ${f[0]}?`,
+    answer: fmtInt(f[1]),
+    choices: choiceSet(r, f[1], [f[1] + 1, f[1] - 1, f[1] + 2], fmtInt),
+    steps: ["Numa figura de lados retos, cantos e lados são em mesmo número.", `O ${f[0]} tem ${f[1]} cantos.`]
+  };
+};
+const x2t3b: BankGen = (r) => {
+  const f = pick(r, FIG), k = int(r, 2, 5);
+  const ans = f[1] * k;
+  return {
+    prompt: `${k} ${f[2]} juntos têm quantos lados no total?`,
+    answer: fmtInt(ans),
+    choices: choiceSet(r, ans, [ans + f[1], k + f[1], ans - k], fmtInt),
+    steps: [`Cada ${f[0]} tem ${f[1]} lados.`, `${k} × ${f[1]} = ${ans}.`]
+  };
+};
+const x2t3c: BankGen = (r) => {
+  const f = pick(r, FIG_NOMES);
+  return {
+    prompt: `Uma figura tem ${f[1]} cantos. Qual é o nome dela?`,
+    answer: f[0],
+    choices: choiceTexts(r, f[0], FIG_NOMES.filter((n) => n[0] !== f[0]).slice(0, 4).map((n) => n[0])),
+    steps: ["Cantos e lados são em mesmo número.", `Com ${f[1]}, é o ${f[0]}.`]
+  };
+};
+
+const REG_SHAPES: readonly (readonly [string, number])[] = [
+  ["triângulo equilátero", 3], ["quadrado", 4], ["losango", 4], ["pentágono regular", 5], ["hexágono regular", 6]
+];
+const x3t2a: BankGen = (r) => {
+  const f = pick(r, REG_SHAPES), l = int(r, 3, 12);
+  const ans = f[1] * l;
+  return {
+    prompt: `Um ${f[0]} tem todos os lados de ${l} cm. Qual é o perímetro dele?`,
+    answer: CM(ans),
+    choices: choiceSet(r, ans, [l * l, ans + l, ans - l], CM),
+    steps: ["Perímetro é a soma de todos os lados.", `São ${f[1]} lados iguais: ${f[1]} × ${l} = ${ans}.`]
+  };
+};
+
+const x4t2a: BankGen = (r) => {
+  let deg = int(r, 2, 17) * 10 + 5 * int(r, 0, 1);
+  if (deg === 90) deg = 85;
+  const ans = deg < 90 ? "agudo" : "obtuso";
+  return {
+    prompt: `Um ângulo mede ${deg}°. Ele é agudo, reto ou obtuso?`,
+    answer: ans,
+    choices: choiceTexts(r, ans, ["agudo", "reto", "obtuso", "raso"].filter((x) => x !== ans)),
+    steps: ["Agudo mede menos de 90°, reto mede 90° e obtuso mede mais de 90°.", `${deg}° é ${deg < 90 ? "menor" : "maior"} que 90°: é ${ans}.`]
+  };
+};
+const x4t2b: BankGen = (r) => {
+  const a = int(r, 2, 16) * 5;
+  const ans = 90 - a;
+  return {
+    prompt: `Dois ângulos juntos formam um ângulo reto (90°). Um deles mede ${a}°. Quanto mede o outro?`,
+    answer: GRAUS(ans),
+    choices: choiceSet(r, ans, [a, 180 - a, ans + 10], GRAUS),
+    steps: ["Um ângulo reto mede 90°.", `90° − ${a}° = ${ans}°.`]
+  };
+};
+const x4t2c: BankGen = (r) => {
+  const a = int(r, 2, 16) * 5;
+  const ans = a * 2;
+  return {
+    prompt: `O dobro de um ângulo de ${a}° mede quantos graus?`,
+    answer: GRAUS(ans),
+    choices: choiceSet(r, ans, [a, a + 90, ans + 10], GRAUS),
+    steps: ["O dobro é o número vezes 2.", `${a}° × 2 = ${ans}°.`]
+  };
+};
+
+/** frações com resposta sempre simplificada, geradas por conta (sem lista fixa) */
+const x5t1: BankGen = (r) => {
+  const kind = Math.floor(r() * 4);
+  const fmtQ = (q: string) => `Quanto é ${q}? Escreva na forma mais simples.`;
+  const nota = (n: number, d: number, ans: string) => (ans === `${n}/${d}` ? "Já está na forma mais simples." : `Simplifique: ${n}/${d} = ${ans}.`);
+  if (kind === 0) {
+    const d = pick(r, [4, 5, 6, 8, 10, 12]);
+    const a = int(r, 1, d - 2), b = int(r, 1, d - a - 1);
+    const n = a + b, ans = fracText(n, d);
+    return {
+      prompt: fmtQ(`${a}/${d} + ${b}/${d}`),
+      answer: ans,
+      choices: choiceTexts(r, ans, [`${n}/${2 * d}`, `${a * b}/${d}`, `${n}/${d + 1}`].filter((w) => w !== ans)),
+      steps: [`Mesmo denominador: ${a} + ${b} = ${n}, então ${n}/${d}.`, nota(n, d, ans)]
+    };
+  }
+  if (kind === 1) {
+    const d = pick(r, [4, 5, 6, 8, 10, 12]);
+    const a = int(r, 2, d - 1), b = int(r, 1, a - 1);
+    const n = a - b, ans = fracText(n, d);
+    return {
+      prompt: fmtQ(`${a}/${d} − ${b}/${d}`),
+      answer: ans,
+      choices: choiceTexts(r, ans, [`${n}/${2 * d}`, `${a + b}/${d}`, `${n}/${d + 1}`].filter((w) => w !== ans)),
+      steps: [`Mesmo denominador: ${a} − ${b} = ${n}, então ${n}/${d}.`, nota(n, d, ans)]
+    };
+  }
+  const a = int(r, 1, 5), b = int(r, 2, 6), c = int(r, 1, 5), d = int(r, 2, 6);
+  if (kind === 2) {
+    const n = a * c, dd = b * d, ans = fracText(n, dd);
+    return {
+      prompt: fmtQ(`${a}/${b} × ${c}/${d}`),
+      answer: ans,
+      choices: choiceTexts(r, ans, [`${a + c}/${b + d}`, `${a * d}/${b * c}`, `${n}/${b + d}`].filter((w) => w !== ans)),
+      steps: [`Multiplique em cima e embaixo: ${a} × ${c} = ${n} e ${b} × ${d} = ${dd}.`, nota(n, dd, ans)]
+    };
+  }
+  const n = a * d, dd = b * c, ans = fracText(n, dd);
+  return {
+    prompt: fmtQ(`${a}/${b} ÷ ${c}/${d}`),
+    answer: ans,
+    choices: choiceTexts(r, ans, [`${a * c}/${b * d}`, `${b * c}/${a * d}`, `${a}/${b * d}`].filter((w) => w !== ans)),
+    steps: [`Dividir é multiplicar pelo inverso: ${a}/${b} × ${d}/${c}.`, `${a} × ${d} = ${n} e ${b} × ${c} = ${dd}. ${nota(n, dd, ans)}`]
+  };
+};
+
+const x5t2a: BankGen = (r) => {
+  const a = int(r, 2, 6);
+  const v = a * a * a;
+  return {
+    prompt: `Um cubo tem volume de ${v} cm³. Quanto mede a aresta dele?`,
+    answer: CM(a),
+    choices: choiceSet(r, a, [a + 1, a * 3, Math.round(v / 3)], CM),
+    steps: ["Procure o número que multiplicado 3 vezes por ele mesmo dá o volume.", `${a} × ${a} × ${a} = ${v}, então a aresta é ${a} cm.`]
+  };
+};
+const x5t2b: BankGen = (r) => {
+  const base = int(r, 3, 12) * 2, h = int(r, 2, 9);
+  const ans = base * h;
+  return {
+    prompt: `Uma caixa tem área da base de ${base} cm² e altura de ${h} cm. Qual é o volume dela?`,
+    answer: CM3(ans),
+    choices: choiceSet(r, ans, [base + h, ans + base, ans - h], CM3),
+    steps: ["Volume é a área da base vezes a altura.", `${base} × ${h} = ${ans}.`]
+  };
+};
+
+const x6t2a: BankGen = (r) => {
+  const d = int(r, 2, 20);
+  const ans = PI * d;
+  const fmtC = (n: number): string => `${fmtDec(n, 2)} cm`;
+  return {
+    prompt: `Um círculo tem diâmetro de ${d} cm. Qual é o comprimento da circunferência? (use π = 3,14)`,
+    answer: fmtC(ans),
+    choices: choiceSet(r, ans, [PI * d * d, 2 * PI * d, PI * d / 2], fmtC),
+    steps: ["O comprimento da circunferência é π × diâmetro.", `3,14 × ${d} = ${fmtDec(ans, 2)}.`]
+  };
+};
+const x6t2b: BankGen = (r) => {
+  const raio = int(r, 2, 12);
+  const ans = PI * raio * raio;
+  const fmtA = (n: number): string => `${fmtDec(n, 2)} cm²`;
+  return {
+    prompt: `Um círculo tem raio de ${raio} cm. Qual é a área? (use π = 3,14)`,
+    answer: fmtA(ans),
+    choices: choiceSet(r, ans, [2 * PI * raio, PI * raio, 2 * PI * raio * raio], fmtA),
+    steps: ["A área do círculo é π × raio × raio.", `3,14 × ${raio} × ${raio} = ${fmtDec(ans, 2)}.`]
+  };
+};
+
+/** 1º ano, Nível 2 (meia hora): outras formas de perguntar a mesma ideia */
+const x1t3: BankGen = (r, level) => {
+  if (tierOf(level) !== 2) return g1t3(r, level);
+  const h = int(r, 1, 11);
+  if (r() < 0.5) {
+    const ans = "no 6";
+    return {
+      prompt: `São ${fmtTime(h, 30)}. Em que número está o ponteiro grande?`,
+      answer: ans,
+      choices: choiceTexts(r, ans, ["no 12", "no 3", "no 9"]),
+      steps: ["Meia hora são 30 minutos.", "Os 30 minutos ficam no número 6."]
+    };
+  }
+  const ans = fmtTime(h, 30);
+  return {
+    prompt: `Meia hora depois das ${fmtTime(h, 0)} são quantas horas?`,
+    answer: ans,
+    choices: choiceTexts(r, ans, [fmtTime(h, 0), fmtTime(h + 1, 0), fmtTime(h + 1, 30)]),
+    steps: ["Meia hora são 30 minutos.", `${fmtTime(h, 0)} mais 30 minutos são ${ans}.`]
+  };
+};
+
+/* ------------------------------------------------------------------ */
 
 export const SHOU_GENERATORS: Record<string, BankGen> = {
   g1t0,
   g1t1,
-  g1t2,
-  g1t3,
+  g1t2: widen(g1t2, [x1t2a, x1t2b, x1t2c]),
+  g1t3: x1t3,
   g2t0,
   g2t1,
   g2t2,
-  g2t3,
+  g2t3: widen(g2t3, [x2t3a, x2t3b, x2t3c]),
   g3t0,
   g3t1,
-  g3t2,
+  g3t2: widen(g3t2, [x3t2a]),
   g3t3,
   g4t0,
   g4t1,
-  g4t2,
+  g4t2: widen(g4t2, [x4t2a, x4t2b, x4t2c]),
   g4t3,
   g5t0,
-  g5t1,
-  g5t2,
+  g5t1: widen(g5t1, [x5t1, x5t1]),
+  g5t2: widen(g5t2, [x5t2a, x5t2b]),
   g5t3,
   g6t0,
   g6t1,
-  g6t2,
+  g6t2: widen(g6t2, [x6t2a, x6t2b]),
   g6t3
 };

@@ -2074,6 +2074,79 @@ function g12t3(r: Rnd, level: number): BankExercise {
 }
 
 /* ------------------------------------------------------------------ *
+ * Variações extras (sorteadas junto com o gerador original)
+ * ------------------------------------------------------------------ */
+
+function widen(base: (r: Rnd, level: number) => BankExercise, extras: readonly ((r: Rnd, level: number) => BankExercise)[]): (r: Rnd, level: number) => BankExercise {
+  return (r, level) => {
+    const all = [base, ...extras];
+    return all[Math.floor(r() * all.length)](r, level);
+  };
+}
+
+const PALAVRAS_LETRAS_DISTINTAS = ["AMOR", "SOL", "LUA", "PATO", "LIVRO", "MESA", "BOLA", "GATO", "FILME", "PRATO"];
+
+function x12t3a(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 1) return g12t3(r, level);
+  const w = pick(r, PALAVRAS_LETRAS_DISTINTAS);
+  const res = fact(w.length);
+  return mk(
+    r,
+    `Quantos anagramas tem a palavra ${w}? (todas as letras são diferentes)`,
+    fi(res),
+    [fi(w.length * w.length), fi(res / w.length), fi(res + w.length), fi(ipow(2, w.length))],
+    [`A palavra tem ${w.length} letras diferentes: são ${w.length}! anagramas.`, `${w.length}! = ${fi(res)}.`]
+  );
+}
+function x12t3b(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 1) return g12t3(r, level);
+  const n = ri(r, 4, 12);
+  const res = n * (n - 1);
+  return mk(
+    r,
+    `Entre ${n} candidatos, de quantas maneiras podem ser escolhidos um presidente e um vice-presidente?`,
+    fi(res),
+    [fi(comb(n, 2)), fi(n + (n - 1)), fi(n * n), fi(res + n)],
+    ["A ordem importa (presidente e vice são cargos diferentes).", `${n} × ${n - 1} = ${fi(res)}.`]
+  );
+}
+function x12t3c(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 2) return g12t3(r, level);
+  const n = ri(r, 4, 12);
+  const res = comb(n, 2);
+  return mk(
+    r,
+    `${n} pessoas se encontram e cada par se cumprimenta com um aperto de mão, uma única vez. Quantos apertos de mão acontecem?`,
+    fi(res),
+    [fi(n * (n - 1)), fi(n), fi(res + n), fi(n * n)],
+    ["Cada aperto envolve um par de pessoas, e a ordem não importa.", `C(${n}, 2) = ${fi(res)}.`]
+  );
+}
+
+function x11t1a(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 2) return g11t1(r, level);
+  const m = ri(r, 3, 15);
+  return mk(
+    r,
+    `Em um triângulo, o lado b mede ${2 * m} cm, o ângulo B vale 90° e o ângulo A vale 30°. Usando a lei dos senos, quanto mede o lado a?`,
+    un(m, "cm"),
+    [un(2 * m, "cm"), un(4 * m, "cm"), un(m + 2, "cm"), un(3 * m, "cm")],
+    ["Lei dos senos: a ÷ sen A = b ÷ sen B.", `sen 30° = 0,5 e sen 90° = 1, então a = ${fi(2 * m)} × 0,5 = ${fi(m)} cm.`]
+  );
+}
+function x11t1b(r: Rnd, level: number): BankExercise {
+  if (tierOf(level) !== 2) return g11t1(r, level);
+  const k = ri(r, 3, 15);
+  return mk(
+    r,
+    `Em um triângulo, dois lados medem ${k} cm e ${k} cm, e o ângulo entre eles é 60°. Quanto mede o terceiro lado?`,
+    un(k, "cm"),
+    [un(2 * k, "cm"), un(k * k, "cm"), un(k + 1, "cm"), un(k - 1, "cm")],
+    ["Lei dos cossenos: a² = b² + c² - 2bc × cos 60°, com cos 60° = 0,5.", `a² = ${fi(k * k)} + ${fi(k * k)} - ${fi(k * k)} = ${fi(k * k)}, então a = ${fi(k)} cm.`]
+  );
+}
+
+/* ------------------------------------------------------------------ *
  * Registro
  * ------------------------------------------------------------------ */
 
@@ -2095,11 +2168,11 @@ export const SEC_GENERATORS: Record<string, BankGen> = {
   g10t2,
   g10t3,
   g11t0,
-  g11t1,
+  g11t1: widen(g11t1, [x11t1a, x11t1b]),
   g11t2,
   g11t3,
   g12t0,
   g12t1,
   g12t2,
-  g12t3
+  g12t3: widen(g12t3, [x12t3a, x12t3b, x12t3c])
 };
