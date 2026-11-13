@@ -194,11 +194,26 @@ export function renderCloudPanel() {
     go.onclick = async () => { msg.textContent = "Conectando…"; const err = await joinFamily(inp.value); if (err) msg.textContent = err; };
     return;
   }
-  line(`Código da família: <b style="user-select:all;font-family:monospace">${code}</b><br>Guarde com cuidado: quem tem o código vê e altera o progresso. Digite-o nos outros aparelhos (Painel Pai&amp;Mãe → Sincronização).`);
+  line(`Código da família: <b style="user-select:all;font-family:monospace">${code}</b><br>Guarde com cuidado: quem tem o código vê e altera o progresso. Nos outros aparelhos, abra o link abaixo (ou digite o código em Painel Pai&amp;Mãe → Sincronização).`);
   line(S.cloudMsg || "Pronto para sincronizar.");
   btn("🔄 Sincronizar agora", () => cloudSyncAll());
+  btn("🔗 Copiar link para outro aparelho", async () => { try { await navigator.clipboard.writeText(familyLink(code)); S.cloudMsg = "Link copiado. Abra-o no outro computador: os perfis aparecem sozinhos."; } catch { S.cloudMsg = "Não consegui copiar o link."; } renderCloudPanel(); }, "big-btn alt");
   btn("📋 Copiar código", async () => { try { await navigator.clipboard.writeText(code); S.cloudMsg = "Código copiado."; } catch { S.cloudMsg = "Não consegui copiar: selecione o código e copie."; } renderCloudPanel(); });
   btn("⛔ Desligar neste aparelho", () => { cloud.setFamilyCode(null); try { localStorage.setItem(NO_AUTO_KEY, "1"); } catch { /* ok */ } S.cloudMsg = ""; renderCloudPanel(); }, "danger-btn");
 }
 
-window.setTimeout(() => { void cloudSyncAll(); }, 900);
+/** Link da família: abrir `…/#familia=CÓDIGO` num aparelho novo entra na família sem digitar nada. */
+export const familyLink = (code: string) => `${location.origin}${location.pathname}#familia=${code}`;
+
+async function joinFromLink(): Promise<void> {
+  const m = /[#&]familia=([0-9a-f]{32})/i.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search); // tira o código da barra de endereço
+  if (m[1].toLowerCase() === cloud.familyCode()) return;
+  const err = await joinFamily(m[1]);
+  if (err) { S.cloudMsg = err; return; }
+  if (!S.L && !S.AR) { hud(); fillProfileSelect(); renderHome(); }
+}
+
+if (/[#&]familia=/i.test(location.hash)) void joinFromLink();
+else window.setTimeout(() => { void cloudSyncAll(); }, 900);
