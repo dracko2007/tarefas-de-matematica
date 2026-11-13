@@ -375,9 +375,10 @@ export function renderQuestion() {
       // rótulo do botão (às vezes em português) com voz japonesa.
       // Sem esses campos, fala a própria alternativa clicada no idioma da matéria
       // (mesma paridade aplicada ao enunciado).
-      if (q.speakAnswer) speak(q.speakAnswer, q.speakAnswerLang ?? "ja-JP");
-      else speak(c, q.speakAnswerLang ?? getSubjectLang(S.CURRENT_SUBJ));
-      answer(c, b);
+      const spoken = q.speakAnswer
+        ? speak(q.speakAnswer, q.speakAnswerLang ?? "ja-JP")
+        : speak(c, q.speakAnswerLang ?? getSubjectLang(S.CURRENT_SUBJ));
+      answer(c, b, spoken);
     };
     box.appendChild(b);
   }
@@ -386,7 +387,7 @@ export function renderQuestion() {
 }
 
 
-export function answer(choice: string, btn: HTMLButtonElement) {
+export function answer(choice: string, btn: HTMLButtonElement, spoken: Promise<void> = Promise.resolve()) {
   if (!S.L) return;
   const q = S.L.queue[S.L.qi];
   const expected = q.answerText ?? String(q.answer);
@@ -436,7 +437,10 @@ export function answer(choice: string, btn: HTMLButtonElement) {
     fb.className = "ok";
     fb.hidden = false;
     save(); // grava a cada resposta: abandonar a lição não perde mais o progresso
-    setTimeout(() => { if (!S.L) return; /* saiu da lição antes do aviso de acerto terminar */ S.L.qi++; S.L.pendingRequeue = null; renderQuestion(); }, 850);
+    // espera a fala da resposta terminar (no máximo 10 s) para a próxima pergunta não cortá-la
+    const minWait = new Promise<void>((r) => setTimeout(r, 850));
+    const maxWait = new Promise<void>((r) => setTimeout(r, 10_000));
+    Promise.all([minWait, Promise.race([spoken, maxWait])]).then(() => { if (!S.L) return; /* saiu da lição antes do aviso de acerto terminar */ S.L.qi++; S.L.pendingRequeue = null; renderQuestion(); });
   } else {
     S.L.mistakes++;
     S.L.failedOnce.add(q.id);

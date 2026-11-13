@@ -11,3 +11,9 @@ export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   if (!BACKEND_ENABLED) return Promise.reject(new Error("backend desligado"));
   return fetch(`${API_BASE}${path}`, init);
 }
+
+/** fetch do áudio de voz: servidor local em localhost; no site publicado, a função /api/tts da própria Vercel. */
+export function ttsFetch(lang: string, text: string): Promise<Response> {
+  const q = `/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(text)}`;
+  return fetch(BACKEND_ENABLED ? `${API_BASE}${q}` : q);
+}

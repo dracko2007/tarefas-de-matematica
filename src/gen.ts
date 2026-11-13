@@ -8,7 +8,7 @@ import { PORT_TOPICS } from "./subjects/portugues";
 import { ENGL_TOPICS } from "./subjects/inglesCurso";
 import { PAVN_TOPICS } from "./subjects/pavn";
 
-import { API_BASE, BACKEND_ENABLED, apiFetch } from "./backend";
+import { API_BASE, ttsFetch } from "./backend";
 export { API_BASE };
 let lastAudio: HTMLAudioElement | null = null;
 let speakToken = 0; // incrementado a cada speak(): invalida falas anteriores ainda em voo (evita sobreposição de áudio)
@@ -31,7 +31,7 @@ async function fetchClip(text: string, lang: string): Promise<Blob | null> {
   if (cached) return cached;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await apiFetch(`/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(text)}`);
+      const res = await ttsFetch(lang, text);
       if (res.ok) {
         const blob = await res.blob();
         audioCache.set(cacheKey, blob);
@@ -52,7 +52,7 @@ function playClip(blob: Blob): Promise<void> {
   const { promise, resolve } = deferred<void>();
   const finish = () => { URL.revokeObjectURL(url); resolve(); };
   audio.onended = finish;
-  audio.onpause = finish;
+  audio.onpause = finish; // speak() pausa o áudio antigo ao cancelar: libera quem esperava
   audio.onerror = finish;
   audio.play().catch(finish);
   return promise;
@@ -87,14 +87,14 @@ async function speakWithBrowser(segments: SpeechSegment[], lang: string, token: 
   }
 }
 
+/** Fala o texto e resolve quando termina (ou quando outra fala a substitui). Uma fala nova sempre cancela a anterior. */
 export async function speak(text: string, lang = "en-US"): Promise<void> {
   const myToken = ++speakToken;
-  if (lastAudio) { lastAudio.pause(); lastAudio = null; }
+  if (lastAudio) { const a = lastAudio; lastAudio = null; a.pause(); }
   if (typeof window !== "undefined") window.speechSynthesis?.cancel();
 
   const segments = speechSegments(text);
   if (!segments.length) return;
-  if (!BACKEND_ENABLED) return speakWithBrowser(segments, lang, myToken);
   // baixa todos os trechos já (em paralelo) para não haver buraco entre um e outro
   const clips = segments.map((s) => fetchClip(s.text, lang));
 
