@@ -2,7 +2,7 @@
 import { deferred } from "./core";
 import { typicalAgeFor } from "./professorRules.js";
 import { S } from "./state";
-import { loadProgressWithSync, save, saveActiveMeta } from "./sync";
+import { kidAccessRow, loadProgressWithSync, save, saveActiveMeta } from "./sync";
 import { $, cleanupAll, fillProfileSelect, hud, show } from "./ui";
 import { renderParent } from "./parent";
 import { session } from "./auth";
@@ -340,6 +340,7 @@ export function renderProfiles() {
        <button class="danger-btn del-btn" data-del-for="${pr.id}">Excluir perfil</button>`;
     card.innerHTML = `<div class="avatar">${pr.admin ? "P&amp;M" : escapeHtml(pr.name.slice(0, 2).toUpperCase())}</div>
       <b>${escapeHtml(pr.name)}</b><div class="sub">${pr.admin ? "administração" : `${kp.xp} XP • ${Object.values(kp.stars).filter(s => s > 0).length} fases`}</div>${birthField}`;
+    if (!pr.admin && session()?.role === "parent") card.appendChild(kidAccessRow(pr, renderProfiles));
     card.onclick = () => { if (pr.admin) gateAdmin(() => switchProfile(pr.id)); else switchProfile(pr.id); };
     list.appendChild(card);
   }

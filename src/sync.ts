@@ -6,7 +6,7 @@ import { escapeHtml } from "./professor";
 import { mergeProgress, mergeRegistry } from "./merge";
 import { S } from "./state";
 import { emptyProgress, loadProgress, migratePhaseRecords, normalizeProfessor, persistProgress, rolloverDay, saveRegistry } from "./storage";
-import { Progress, Registry } from "./types";
+import { Progress, ProfileMeta, Registry } from "./types";
 import { fillProfileSelect, hud } from "./ui";
 import { renderHome } from "./home";
 
@@ -172,6 +172,42 @@ export async function migrateLegacy(): Promise<string> {
 
 const field = (ph: string, type = "text") => { const i = document.createElement("input"); i.placeholder = ph; i.type = type; i.autocomplete = "off"; i.setAttribute("autocapitalize", "none"); return i; };
 
+/** Linha "usuário e senha" de um aluno: mostra o acesso atual e deixa os pais criar um novo. Usada no painel e no cartão do aluno. */
+export function kidAccessRow(kid: ProfileMeta, onDone: () => void): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "kid-access";
+  wrap.onclick = (ev) => ev.stopPropagation(); // dentro do cartão, não troca de aluno
+  const acc = S.REG.accounts?.[kid.id];
+  const row = document.createElement("div"); row.className = "yt-input-row"; row.style.flexWrap = "wrap";
+  const label = document.createElement("span");
+  label.innerHTML = `🔑 ${acc ? `Usuário <b>${escapeHtml(acc.username)}</b>` : "<b>Sem usuário e senha ainda</b>"}`;
+  label.style.flex = "1 1 160px";
+  row.appendChild(label);
+  const msg = document.createElement("p"); msg.className = "muted"; msg.setAttribute("role", "status");
+  const mk = (text: string, fn: () => void | Promise<void>, cls: string) => { const b = document.createElement("button"); b.className = cls; b.textContent = text; b.onclick = (ev) => { ev.stopPropagation(); void fn(); }; row.appendChild(b); };
+  mk(acc ? "Novo acesso (esqueceu a senha)" : "Criar usuário e senha", () => {
+    row.innerHTML = "";
+    const u = field("usuário (3 a 20 letras/números)"); const pw = field("senha (mínimo 6)");
+    row.append(u, pw);
+    mk("Salvar", async () => {
+      const user = normUser(u.value);
+      if (!validUser(user)) { msg.textContent = "Usuário: 3 a 20 letras minúsculas, números, ponto, traço ou _."; return; }
+      if (!validPass(pw.value)) { msg.textContent = "A senha precisa ter pelo menos 6 caracteres."; return; }
+      msg.textContent = "Criando…";
+      try {
+        await createKidLogin(user, pw.value, kid.id, JSON.stringify({ id: kid.id, name: kid.name, color: kid.color, birth: kid.birth }));
+        S.REG.accounts = { ...(S.REG.accounts ?? {}), [kid.id]: { username: user } };
+        saveActiveMeta();
+        S.cloudMsg = `Acesso de ${kid.name} criado: usuário ${user}.`;
+        (document.activeElement as HTMLElement | null)?.blur();
+        onDone();
+      } catch (e) { msg.textContent = (e as Error).message; }
+    }, "big-btn");
+  }, "ghost-btn");
+  wrap.append(row, msg);
+  return wrap;
+}
+
 export function renderCloudPanel() {
   const box = document.getElementById("cloud-panel");
   const sess = session();
@@ -186,33 +222,7 @@ export function renderCloudPanel() {
 
   const h = document.createElement("h4"); h.textContent = "Acesso dos alunos (usuário e senha)"; box.appendChild(h);
   line("Cada criança entra com o próprio usuário e senha e vê só o seu progresso. Aqui os pais criam os acessos.");
-  for (const kid of S.REG.profiles.filter(p => !p.admin)) {
-    const acc = S.REG.accounts?.[kid.id];
-    const row = document.createElement("div"); row.className = "yt-input-row"; row.style.flexWrap = "wrap";
-    const label = document.createElement("span"); label.innerHTML = `<b>${escapeHtml(kid.name)}</b> — ${acc ? `usuário <b>${escapeHtml(acc.username)}</b>` : "sem acesso ainda"}`; label.style.flex = "1 1 200px";
-    row.appendChild(label);
-    const msg = document.createElement("p"); msg.className = "muted"; msg.setAttribute("role", "status");
-    btn(acc ? "Novo acesso (esqueceu a senha)" : "Criar acesso", () => {
-      row.innerHTML = "";
-      const u = field("usuário (3 a 20 letras/números)"); const pw = field("senha (mínimo 6)", "text");
-      row.append(u, pw);
-      btn("Salvar", async () => {
-        const user = normUser(u.value);
-        if (!validUser(user)) { msg.textContent = "Usuário: 3 a 20 letras minúsculas, números, ponto, traço ou _."; return; }
-        if (!validPass(pw.value)) { msg.textContent = "A senha precisa ter pelo menos 6 caracteres."; return; }
-        msg.textContent = "Criando…";
-        try {
-          await createKidLogin(user, pw.value, kid.id, JSON.stringify({ id: kid.id, name: kid.name, color: kid.color, birth: kid.birth }));
-          S.REG.accounts = { ...(S.REG.accounts ?? {}), [kid.id]: { username: user } };
-          saveActiveMeta();
-          S.cloudMsg = `Acesso de ${kid.name} criado: usuário ${user}.`;
-          box.querySelectorAll("input").forEach(i => i.blur());
-          renderCloudPanel();
-        } catch (e) { msg.textContent = (e as Error).message; }
-      }, "big-btn", row);
-    }, "ghost-btn", row);
-    box.appendChild(row); box.appendChild(msg);
-  }
+  for (const kid of S.REG.profiles.filter(p => !p.admin)) box.appendChild(kidAccessRow(kid, renderCloudPanel));
   const h2 = document.createElement("h4"); h2.textContent = "Minha senha (pais)"; box.appendChild(h2);
   const prow = document.createElement("div"); prow.className = "yt-input-row";
   const np = field("nova senha (mínimo 6)", "password"); prow.appendChild(np);
