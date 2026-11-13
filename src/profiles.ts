@@ -5,6 +5,7 @@ import { S } from "./state";
 import { loadProgressWithSync, save, saveActiveMeta } from "./sync";
 import { $, cleanupAll, fillProfileSelect, hud, show } from "./ui";
 import { renderParent } from "./parent";
+import { session } from "./auth";
 import { renderHome } from "./home";
 import { ProfileMeta } from "./types";
 import { loadProgress, progKey } from "./storage";
@@ -97,7 +98,7 @@ export async function sha256Hex(text: string): Promise<string> {
 export function switchProfile(id: string) {
   save();
   let target = S.REG.profiles.find(p => p.id === id);
-  if (!target && id === "admin") {
+  if (!target && id === "admin" && session()?.role !== "kid") {
     target = { id: "admin", name: "Pai&Mãe", admin: true, color: "#1971c2" };
     S.REG.profiles.push(target);
   }
@@ -113,6 +114,9 @@ export function switchProfile(id: string) {
 }
 
 export function gateAdmin(cb: () => void) {
+  const sess = session();
+  if (sess?.role === "kid") { alert("Isto é só para os pais. Peça a eles para entrar com a conta deles."); return; }
+  if (sess) { cb(); return; } // pais já provaram quem são com usuário e senha
   S.pinMode = S.REG.pinHash ? "unlock" : "setup";
   S.pinCallback = cb;
   preparePinScreen();

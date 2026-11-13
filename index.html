@@ -39,6 +39,19 @@
 </header>
 
 <main>
+  <!-- LOGIN -->
+  <section id="screen-login" class="screen login-screen" hidden>
+    <h2>🎒 Estudos Shougakkou</h2>
+    <form id="login-form" class="reward-card" autocomplete="on">
+      <p class="muted" id="login-intro">Entre com o seu usuário e a sua senha.</p>
+      <input id="login-user" name="username" placeholder="Usuário" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <input id="login-pass" name="password" type="password" placeholder="Senha" autocomplete="current-password" required>
+      <button id="login-go" class="big-btn" type="submit">Entrar</button>
+      <p id="login-msg" class="muted" role="status"></p>
+      <button id="login-toggle" class="ghost-btn" type="button">Sou pai/mãe e quero criar a conta da família</button>
+    </form>
+  </section>
+
   <!-- HOME -->
   <section id="screen-home" class="screen">
     <div class="home-hero">

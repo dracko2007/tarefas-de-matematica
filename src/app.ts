@@ -24,6 +24,7 @@ import "./profiles";
 import "./parent";
 import { toggleFocusCam, updateFocusCamBtn } from "./focuscam";
 import "./misc";
+import { bootAuth } from "./login";
 
 /** Valores iniciais do estado compartilhado (ver state.ts). */
 function initState(): void {
@@ -95,3 +96,4 @@ refreshSoundBtn();
 renderHome();
 
 show("screen-home");
+bootAuth();

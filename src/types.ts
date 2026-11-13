@@ -66,7 +66,7 @@ export interface ProfileMeta { id: string; name: string; admin?: boolean; color:
 
 export interface YtVideo { id: string; label: string }
 
-export interface Registry { profiles: ProfileMeta[]; activeId: string; pinHash?: string; recoveryHash?: string; updatedAt?: number; deleted?: string[]; goals?: Record<string, number>; autoGoals?: Record<string, boolean>; ytAllowed?: YtVideo[] }
+export interface Registry { profiles: ProfileMeta[]; activeId: string; pinHash?: string; recoveryHash?: string; updatedAt?: number; deleted?: string[]; goals?: Record<string, number>; autoGoals?: Record<string, boolean>; ytAllowed?: YtVideo[]; accounts?: Record<string, { username: string }> }
 
 
 /* ---------------- LIÇÃO ---------------- */

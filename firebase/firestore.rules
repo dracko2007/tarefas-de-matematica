@@ -1,14 +1,39 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Cada família é um documento-pasta com código longo e aleatório (24+ caracteres, gerado no app).
-    // Quem não conhece o código não tem como achar os dados: listar famílias é proibido.
-    match /families/{code}/{collection}/{docId} {
-      allow get: if code.size() >= 24;
-      allow create, update: if code.size() >= 24
-        && request.resource.data.keys().hasOnly(['json', 'updatedAt'])
+    function signedIn() { return request.auth != null; }
+    function validDoc() {
+      return request.resource.data.keys().hasOnly(['json', 'updatedAt'])
         && request.resource.data.json is string
         && request.resource.data.json.size() < 900000;
+    }
+
+    // Vínculo da conta: users/{uid} diz a que família (e a que aluno) a conta pertence.
+    // Os pais criam o vínculo das crianças; a criança só pode atualizar o próprio perfil.
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || request.auth.uid == resource.data.family);
+      allow create: if signedIn() && request.resource.data.family == request.auth.uid
+        && request.resource.data.keys().hasOnly(['family', 'kid', 'username', 'profile']);
+      allow update: if signedIn() && (
+        request.auth.uid == resource.data.family
+        || (request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['profile'])));
+      allow list, delete: if false;
+    }
+
+    // Dados: a pasta da família é o uid dos pais (28 caracteres).
+    match /families/{family}/{collection}/{docId} {
+      // pais: tudo da própria família
+      allow get: if signedIn() && request.auth.uid == family;
+      allow create, update: if signedIn() && request.auth.uid == family && validDoc();
+      // criança: apenas o próprio progresso
+      allow get: if signedIn() && collection == 'progress'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.family == family
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kid == docId;
+      allow create, update: if signedIn() && collection == 'progress' && validDoc()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.family == family
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kid == docId;
+      // família antiga (código aleatório de 32 caracteres, sem login): só leitura, para migrar para a conta dos pais
+      allow get: if family.size() == 32;
       allow list, delete: if false;
     }
   }

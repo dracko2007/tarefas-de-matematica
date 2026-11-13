@@ -72,6 +72,7 @@ export function mergeRegistry(local: any, remote: any): any {
     ...newer,
     profiles: [...byId.values()],
     deleted,
+    accounts: { ...(local.accounts ?? {}), ...(remote.accounts ?? {}) },
     updatedAt: Math.max(num(local.updatedAt), num(remote.updatedAt)),
     goals: { ...(local.goals ?? {}), ...(remote.goals ?? {}), ...(newer.goals ?? {}) },
     autoGoals: { ...(local.autoGoals ?? {}), ...(remote.autoGoals ?? {}), ...(newer.autoGoals ?? {}) },

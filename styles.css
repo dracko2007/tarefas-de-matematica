@@ -1440,3 +1440,10 @@ input[type="date"].age-input{width:160px;min-width:160px;font-family:inherit;fon
 
 /* Texto japonês: o navegador escolhe a forma japonesa dos kanji (e não a chinesa) e uma fonte do sistema */
 :lang(ja){font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic","Meiryo","Noto Sans CJK JP","Noto Sans JP",system-ui,sans-serif}
+
+/* login */
+.login-screen { max-width: 420px; margin: 0 auto; padding: 24px 16px; }
+.login-screen form { display: flex; flex-direction: column; gap: 12px; }
+.login-screen input { font-size: 1.1rem; padding: 12px; border-radius: 10px; border: 2px solid #ccd; }
+body.logged-out header, body.logged-out #btn-home { display: none; }
+body.role-kid #btn-manage-profiles { display: none; }

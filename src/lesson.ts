@@ -20,7 +20,7 @@ import { renderParent } from "./parent";
 import { setupMicPractice } from "./mic";
 import { adaptProfessorLevel, escapeHtml, getProfState, pushProfessorAssessment, pushProfessorSession, renderAssessmentCard, renderProfessorTopics, setProfState, startProfessorBatch, stopProfessorRefill } from "./professor";
 import { fxCorrect, fxKurakka, fxWrong } from "./fx";
-import { save, flushCloud, ensureFamily } from "./sync";
+import { save, flushCloud } from "./sync";
 import { ageOf } from "./profiles";
 
 
@@ -173,7 +173,6 @@ export function startPhase(phase: Phase) {
     onReview: topicLesson(phase.topicId) ? review : undefined,
     onCancel: backToMap,
     onConfirm: () => {
-      ensureFamily(); // primeiro estudo: liga a nuvem sozinho
       S.P.lastPos = { subj: S.CURRENT_SUBJ, grade: phase.grade, tier: phase.tier, phaseId: phase.id, ts: Date.now() };
       save(); // grava já: se a aba fechar no meio da fase, o "Continuar" já aponta para ela
       beginLesson({

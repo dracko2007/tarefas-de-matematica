@@ -1,33 +1,36 @@
 // cloud.ts — sincronização entre aparelhos pelo Firestore (REST, sem SDK).
-// A "família" é um código aleatório de 32 caracteres; as regras (firebase/firestore.rules) só
-// deixam ler/gravar documentos de um código conhecido e proíbem listar. A chave abaixo é pública
-// por desenho (identifica o projeto); quem protege os dados é o código + as regras.
+// Os dados ficam em families/{uid dos pais}/...; quem pode ler/gravar o quê é decidido pelas regras
+// (firebase/firestore.rules) a partir da conta que está logada (auth.ts). A chave de API é pública por desenho.
 
-const PROJECT = "estudos-shougakkou-5779";
-const API_KEY = "AIzaSyC1gbQ2quijehNzWaAk4Zo901ch1VHFCRc";
-const KEY = "shougaku_family_v1";
+import { API_KEY, PROJECT, session, token } from "./auth";
+
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/families`;
 
-export const familyCode = (): string | null => {
-  try { return localStorage.getItem(KEY); } catch { return null; }
-};
-export function setFamilyCode(code: string | null) {
-  try { if (code) localStorage.setItem(KEY, code); else localStorage.removeItem(KEY); } catch { /* sem armazenamento */ }
-}
+/** Pasta da família da conta logada; null = ninguém logado (nada vai para a nuvem). */
+export const familyCode = (): string | null => session()?.family ?? null;
+
+// ---- família antiga (código de 32 caracteres, sem login): só leitura, para migrar para a conta dos pais ----
+const LEGACY_KEY = "shougaku_family_v1";
+export const legacyCode = (): string | null => { try { return localStorage.getItem(LEGACY_KEY); } catch { return null; } };
+export const clearLegacyCode = () => { try { localStorage.removeItem(LEGACY_KEY); } catch { /* ok */ } };
 export const validCode = (c: string): boolean => /^[a-f0-9]{32}$/.test(c.trim().toLowerCase());
-export function newFamilyCode(): string {
-  const b = new Uint8Array(16);
-  crypto.getRandomValues(b);
-  return [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+export async function legacyGet(code: string, coll: "registry" | "progress", id: string): Promise<CloudDoc | null> {
+  const res = await fetch(`${BASE}/${code}/${coll}/${encodeURIComponent(id)}?key=${API_KEY}`);
+  if (res.status === 404 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`Firestore ${res.status}`);
+  const d = await res.json();
+  return { json: d.fields?.json?.stringValue ?? "", updatedAt: Number(d.fields?.updatedAt?.integerValue ?? 0) };
 }
 
 export interface CloudDoc { json: string; updatedAt: number }
 
 async function call(method: string, url: string, body?: unknown, keepalive = false): Promise<Response> {
+  const t = await token();
+  if (!t) throw new Error("sem sessão válida");
   return fetch(`${url}${url.includes("?") ? "&" : "?"}key=${API_KEY}`, {
     method,
     keepalive, // deixa a gravação terminar mesmo se a aba for fechada
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: { Authorization: `Bearer ${t}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
 }

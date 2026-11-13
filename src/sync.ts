@@ -1,6 +1,8 @@
 // sync.ts — gerado a partir de app.ts (divisão por área); veja README.
 import * as cloud from "./cloud";
 import { apiFetch } from "./backend";
+import { changePassword, createKidLogin, normUser, pushKidProfile, session, validPass, validUser } from "./auth";
+import { escapeHtml } from "./professor";
 import { mergeProgress, mergeRegistry } from "./merge";
 import { S } from "./state";
 import { emptyProgress, loadProgress, migratePhaseRecords, normalizeProfessor, persistProgress, rolloverDay, saveRegistry } from "./storage";
@@ -100,34 +102,33 @@ export function pushRegistryToServer() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(S.REG),
     }).catch(() => { /* backend desligado: perfis continuam no localStorage */ });
-    if (cloud.familyCode()) cloud.cloudPut("registry", "main", JSON.stringify(S.REG), S.REG.updatedAt ?? Date.now()).catch(() => { /* sem rede */ });
+    const sess = session();
+    if (sess?.role === "parent") cloud.cloudPut("registry", "main", JSON.stringify(S.REG), S.REG.updatedAt ?? Date.now()).catch(() => { /* sem rede */ });
+    else if (sess?.role === "kid") { const { id, name, color, birth } = S.ACTIVE; void pushKidProfile(JSON.stringify({ id, name, color, birth })); }
   }, 1500);
 }
 
-/** Puxa da nuvem, funde com o que há aqui (nada se perde) e devolve o resultado para a nuvem. */
-const NO_AUTO_KEY = "shougaku_family_off_v1";
-/** Primeiro uso: cria o código da família sozinho, para o progresso ir ao banco sem depender de ninguém lembrar. Respeita "Desligar neste aparelho". */
-export function ensureFamily(): void {
-  if (cloud.familyCode()) return;
-  try { if (localStorage.getItem(NO_AUTO_KEY)) return; } catch { /* sem storage: tenta mesmo assim */ }
-  cloud.setFamilyCode(cloud.newFamilyCode());
-  S.cloudMsg = "Código criado automaticamente. Anote em Painel Pai&Mãe → Sincronização para usar em outros aparelhos.";
-  void cloudSyncAll();
-}
+const adoptRegistry = (reg: Registry) => {
+  S.REG = reg;
+  S.ACTIVE = S.REG.profiles.find(p => p.id === S.REG.activeId) ?? S.REG.profiles[0];
+  S.REG.activeId = S.ACTIVE.id;
+  saveRegistry(S.REG);
+};
 
+/** Puxa da nuvem, funde com o que há aqui (nada se perde) e devolve o resultado para a nuvem. */
 export async function cloudSyncAll(): Promise<void> {
-  if (!cloud.familyCode() || S.cloudBusy) return;
+  const sess = session();
+  if (!sess || S.cloudBusy) return;
   S.cloudBusy = true;
   try {
-    const regDoc = await cloud.cloudGet("registry", "main");
-    if (regDoc) {
-      S.REG = mergeRegistry(S.REG, JSON.parse(regDoc.json));
-      S.ACTIVE = S.REG.profiles.find(p => p.id === S.REG.activeId) ?? S.REG.profiles[0];
-      S.REG.activeId = S.ACTIVE.id;
-      saveRegistry(S.REG);
+    const parent = sess.role === "parent";
+    if (parent) {
+      const regDoc = await cloud.cloudGet("registry", "main");
+      if (regDoc) adoptRegistry(mergeRegistry(S.REG, JSON.parse(regDoc.json)));
+      await cloud.cloudPut("registry", "main", JSON.stringify(S.REG), S.REG.updatedAt ?? Date.now());
     }
-    await cloud.cloudPut("registry", "main", JSON.stringify(S.REG), S.REG.updatedAt ?? Date.now());
-    for (const kid of S.REG.profiles.filter(p => !p.admin)) {
+    // pais sincronizam todos os alunos; a criança, só o próprio perfil
+    for (const kid of S.REG.profiles.filter(p => parent ? !p.admin : p.id === sess.kid)) {
       const doc = await cloud.cloudGet("progress", kid.id);
       const local = kid.id === S.ACTIVE.id ? S.P : loadProgress(kid.id);
       const merged = doc ? mergeProgress(local, JSON.parse(doc.json)) : local;
@@ -146,74 +147,82 @@ export async function cloudSyncAll(): Promise<void> {
   }
 }
 
-/** Entrar numa família existente: aparelho sem estudo adota os perfis da nuvem; com estudo, funde. */
-export async function joinFamily(raw: string): Promise<string> {
-  const code = raw.trim().toLowerCase();
-  if (!cloud.validCode(code)) return "O código tem 32 letras/números (de 0 a 9 e a a f).";
-  cloud.setFamilyCode(code);
-  try { localStorage.removeItem(NO_AUTO_KEY); } catch { /* ok */ }
+/** Dados da época do "código da família" (sem login): traz para a conta dos pais e esquece o código. */
+export async function migrateLegacy(): Promise<string> {
+  const code = cloud.legacyCode();
+  if (!code || !cloud.validCode(code)) return "";
   try {
-    const doc = await cloud.cloudGet("registry", "main");
-    if (!doc) { cloud.setFamilyCode(null); return "Código não encontrado. Confira com o aparelho que criou a família."; }
-    const remote = JSON.parse(doc.json) as Registry;
-    const noStudy = S.REG.profiles.filter(p => !p.admin).every(p => { const x = loadProgress(p.id); return x.xp === 0 && !Object.keys(x.stars).length; });
-    S.REG = noStudy ? remote : mergeRegistry(S.REG, remote);
-    S.ACTIVE = S.REG.profiles.find(p => p.id === S.REG.activeId) ?? S.REG.profiles[0];
-    if (S.ACTIVE.admin) S.ACTIVE = S.REG.profiles.find(p => !p.admin) ?? S.ACTIVE; // quem entra pelo código é o aluno, não o painel dos pais
-    S.REG.activeId = S.ACTIVE.id;
-    saveRegistry(S.REG);
-    S.P = loadProgress(S.ACTIVE.id);
+    const regDoc = await cloud.legacyGet(code, "registry", "main");
+    if (regDoc) adoptRegistry(mergeRegistry(S.REG, JSON.parse(regDoc.json)));
+    let n = 0;
+    for (const kid of S.REG.profiles.filter(p => !p.admin)) {
+      const doc = await cloud.legacyGet(code, "progress", kid.id);
+      if (!doc) continue;
+      const merged = mergeProgress(kid.id === S.ACTIVE.id ? S.P : loadProgress(kid.id), JSON.parse(doc.json));
+      persistProgress(kid.id, merged);
+      if (kid.id === S.ACTIVE.id) S.P = loadProgress(kid.id);
+      n++;
+    }
+    cloud.clearLegacyCode();
+    return n ? `Trouxe ${n} aluno(s) do código antigo para esta conta.` : "";
   } catch {
-    cloud.setFamilyCode(null);
-    return "Não consegui falar com a nuvem. Verifique a internet e tente de novo.";
+    return "Não consegui ler o código antigo agora; ele continua guardado para tentar de novo.";
   }
-  await cloudSyncAll();
-  return "";
 }
+
+const field = (ph: string, type = "text") => { const i = document.createElement("input"); i.placeholder = ph; i.type = type; i.autocomplete = "off"; i.setAttribute("autocapitalize", "none"); return i; };
 
 export function renderCloudPanel() {
   const box = document.getElementById("cloud-panel");
-  if (!box) return;
-  const code = cloud.familyCode();
+  const sess = session();
+  if (!box || !sess) return;
+  if (box.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === "INPUT") return; // não apaga o que está sendo digitado
   box.innerHTML = "";
   const line = (html: string) => { const p = document.createElement("p"); p.className = "muted"; p.innerHTML = html; box.appendChild(p); return p; };
-  const btn = (label: string, fn: () => void | Promise<void>, cls = "ghost-btn") => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = () => { void fn(); }; box.appendChild(b); return b; };
-  if (!code) {
-    line("O código é criado sozinho no primeiro estudo. Se desligou, crie de novo num aparelho e digite o mesmo código nos outros: perfis, estrelas, XP e histórico passam a ser os mesmos.");
-    btn("☁️ Criar código da família (este aparelho)", async () => {
-      try { localStorage.removeItem(NO_AUTO_KEY); } catch { /* ok */ }
-      cloud.setFamilyCode(cloud.newFamilyCode());
-      S.cloudMsg = "Enviando…"; renderCloudPanel();
-      await cloudSyncAll();
-    }, "big-btn alt");
-    const row = document.createElement("div"); row.className = "yt-input-row";
-    const inp = document.createElement("input"); inp.placeholder = "Já tenho um código (32 caracteres)"; inp.autocomplete = "off"; row.appendChild(inp);
-    const go = document.createElement("button"); go.className = "big-btn"; go.textContent = "Entrar"; row.appendChild(go);
-    box.appendChild(row);
-    const msg = line("");
-    go.onclick = async () => { msg.textContent = "Conectando…"; const err = await joinFamily(inp.value); if (err) msg.textContent = err; };
-    return;
-  }
-  line(`Código da família: <b style="user-select:all;font-family:monospace">${code}</b><br>Guarde com cuidado: quem tem o código vê e altera o progresso. Nos outros aparelhos, abra o link abaixo (ou digite o código em Painel Pai&amp;Mãe → Sincronização).`);
-  line(S.cloudMsg || "Pronto para sincronizar.");
+  const btn = (label: string, fn: () => void | Promise<void>, cls = "ghost-btn", parent: HTMLElement = box) => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = () => { void fn(); }; parent.appendChild(b); return b; };
+  line(`Conectado como <b>${escapeHtml(sess.username)}</b> (pais). ${escapeHtml(S.cloudMsg || "Pronto para sincronizar.")}`);
   btn("🔄 Sincronizar agora", () => cloudSyncAll());
-  btn("🔗 Copiar link para outro aparelho", async () => { try { await navigator.clipboard.writeText(familyLink(code)); S.cloudMsg = "Link copiado. Abra-o no outro computador: os perfis aparecem sozinhos."; } catch { S.cloudMsg = "Não consegui copiar o link."; } renderCloudPanel(); }, "big-btn alt");
-  btn("📋 Copiar código", async () => { try { await navigator.clipboard.writeText(code); S.cloudMsg = "Código copiado."; } catch { S.cloudMsg = "Não consegui copiar: selecione o código e copie."; } renderCloudPanel(); });
-  btn("⛔ Desligar neste aparelho", () => { cloud.setFamilyCode(null); try { localStorage.setItem(NO_AUTO_KEY, "1"); } catch { /* ok */ } S.cloudMsg = ""; renderCloudPanel(); }, "danger-btn");
+  btn("🚪 Sair desta conta", () => { document.dispatchEvent(new Event("app-logout")); }, "danger-btn");
+
+  const h = document.createElement("h4"); h.textContent = "Acesso dos alunos (usuário e senha)"; box.appendChild(h);
+  line("Cada criança entra com o próprio usuário e senha e vê só o seu progresso. Aqui os pais criam os acessos.");
+  for (const kid of S.REG.profiles.filter(p => !p.admin)) {
+    const acc = S.REG.accounts?.[kid.id];
+    const row = document.createElement("div"); row.className = "yt-input-row"; row.style.flexWrap = "wrap";
+    const label = document.createElement("span"); label.innerHTML = `<b>${escapeHtml(kid.name)}</b> — ${acc ? `usuário <b>${escapeHtml(acc.username)}</b>` : "sem acesso ainda"}`; label.style.flex = "1 1 200px";
+    row.appendChild(label);
+    const msg = document.createElement("p"); msg.className = "muted"; msg.setAttribute("role", "status");
+    btn(acc ? "Novo acesso (esqueceu a senha)" : "Criar acesso", () => {
+      row.innerHTML = "";
+      const u = field("usuário (3 a 20 letras/números)"); const pw = field("senha (mínimo 6)", "text");
+      row.append(u, pw);
+      btn("Salvar", async () => {
+        const user = normUser(u.value);
+        if (!validUser(user)) { msg.textContent = "Usuário: 3 a 20 letras minúsculas, números, ponto, traço ou _."; return; }
+        if (!validPass(pw.value)) { msg.textContent = "A senha precisa ter pelo menos 6 caracteres."; return; }
+        msg.textContent = "Criando…";
+        try {
+          await createKidLogin(user, pw.value, kid.id, JSON.stringify({ id: kid.id, name: kid.name, color: kid.color, birth: kid.birth }));
+          S.REG.accounts = { ...(S.REG.accounts ?? {}), [kid.id]: { username: user } };
+          saveActiveMeta();
+          S.cloudMsg = `Acesso de ${kid.name} criado: usuário ${user}.`;
+          box.querySelectorAll("input").forEach(i => i.blur());
+          renderCloudPanel();
+        } catch (e) { msg.textContent = (e as Error).message; }
+      }, "big-btn", row);
+    }, "ghost-btn", row);
+    box.appendChild(row); box.appendChild(msg);
+  }
+  const h2 = document.createElement("h4"); h2.textContent = "Minha senha (pais)"; box.appendChild(h2);
+  const prow = document.createElement("div"); prow.className = "yt-input-row";
+  const np = field("nova senha (mínimo 6)", "password"); prow.appendChild(np);
+  const pmsg = document.createElement("p"); pmsg.className = "muted"; pmsg.setAttribute("role", "status");
+  btn("Trocar senha", async () => {
+    if (!validPass(np.value)) { pmsg.textContent = "A senha precisa ter pelo menos 6 caracteres."; return; }
+    const err = await changePassword(np.value);
+    pmsg.textContent = err || "Senha trocada."; if (!err) np.value = "";
+  }, "ghost-btn", prow);
+  box.appendChild(prow); box.appendChild(pmsg);
 }
 
-/** Link da família: abrir `…/#familia=CÓDIGO` num aparelho novo entra na família sem digitar nada. */
-export const familyLink = (code: string) => `${location.origin}${location.pathname}#familia=${code}`;
-
-async function joinFromLink(): Promise<void> {
-  const m = /[#&]familia=([0-9a-f]{32})/i.exec(location.hash);
-  if (!m) return;
-  history.replaceState(null, "", location.pathname + location.search); // tira o código da barra de endereço
-  if (m[1].toLowerCase() === cloud.familyCode()) return;
-  const err = await joinFamily(m[1]);
-  if (err) { S.cloudMsg = err; return; }
-  if (!S.L && !S.AR) { hud(); fillProfileSelect(); renderHome(); }
-}
-
-if (/[#&]familia=/i.test(location.hash)) void joinFromLink();
-else window.setTimeout(() => { void cloudSyncAll(); }, 900);
+window.setTimeout(() => { void cloudSyncAll(); }, 900);

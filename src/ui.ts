@@ -1,4 +1,5 @@
 // ui.ts — gerado a partir de app.ts (divisão por área); veja README.
+import { session } from "./auth";
 import { GAMMA_KEY, SOUND_KEY, audioState, stopGamma } from "./audio";
 import { S } from "./state";
 import { renderHome } from "./home";
@@ -221,7 +222,13 @@ export function fillProfileSelect() {
   manageItem.className = "psw-item psw-manage";
   manageItem.innerHTML = `<span class="psw-item-avatar psw-item-avatar-plain">⚙</span><span class="psw-item-info"><b>Gerenciar perfis</b></span>`;
   manageItem.onclick = () => { closeProfileSwitcher(); openProfilesManager(); };
-  menu.appendChild(manageItem);
+  if (session()?.role !== "kid") menu.appendChild(manageItem);
+  const outItem = document.createElement("button");
+  outItem.type = "button";
+  outItem.className = "psw-item psw-manage";
+  outItem.innerHTML = `<span class="psw-item-avatar psw-item-avatar-plain">🚪</span><span class="psw-item-info"><b>Sair</b><span>${escapeHtml(session()?.username ?? "")}</span></span>`;
+  outItem.onclick = () => { closeProfileSwitcher(); document.dispatchEvent(new Event("app-logout")); };
+  menu.appendChild(outItem);
 }
 
 $("profile-switcher-btn").onclick = (ev) => {
