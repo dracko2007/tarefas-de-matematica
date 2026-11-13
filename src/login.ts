@@ -1,6 +1,6 @@
 // login.ts — tela de entrada (usuário e senha) e saída da conta. Sem sessão, o app não abre.
 import { login, logout, normUser, registerParent, session, validPass, validUser, type Session } from "./auth";
-import { flushCloud, migrateLegacy, cloudSyncAll } from "./sync";
+import { flushCloud, cloudSyncAll } from "./sync";
 import { S } from "./state";
 import { $, fillProfileSelect, hud, show } from "./ui";
 import { cloudGet } from "./cloud";
@@ -51,7 +51,6 @@ export async function enterApp(s: Session, kidProfile?: string, adoptLocal = fal
   saveRegistry(S.REG);
   S.P = loadProgress(S.ACTIVE.id);
   setRole(s);
-  if (s.role === "parent") S.cloudMsg = await migrateLegacy() || S.cloudMsg;
   fillProfileSelect(); hud(); renderHome(); show("screen-home");
   await cloudSyncAll();
 }

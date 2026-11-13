@@ -9,19 +9,6 @@ const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/
 /** Pasta da família da conta logada; null = ninguém logado (nada vai para a nuvem). */
 export const familyCode = (): string | null => session()?.family ?? null;
 
-// ---- família antiga (código de 32 caracteres, sem login): só leitura, para migrar para a conta dos pais ----
-const LEGACY_KEY = "shougaku_family_v1";
-export const legacyCode = (): string | null => { try { return localStorage.getItem(LEGACY_KEY); } catch { return null; } };
-export const clearLegacyCode = () => { try { localStorage.removeItem(LEGACY_KEY); } catch { /* ok */ } };
-export const validCode = (c: string): boolean => /^[a-f0-9]{32}$/.test(c.trim().toLowerCase());
-export async function legacyGet(code: string, coll: "registry" | "progress", id: string): Promise<CloudDoc | null> {
-  const res = await fetch(`${BASE}/${code}/${coll}/${encodeURIComponent(id)}?key=${API_KEY}`);
-  if (res.status === 404 || res.status === 403) return null;
-  if (!res.ok) throw new Error(`Firestore ${res.status}`);
-  const d = await res.json();
-  return { json: d.fields?.json?.stringValue ?? "", updatedAt: Number(d.fields?.updatedAt?.integerValue ?? 0) };
-}
-
 export interface CloudDoc { json: string; updatedAt: number }
 
 async function call(method: string, url: string, body?: unknown, keepalive = false): Promise<Response> {

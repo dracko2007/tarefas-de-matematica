@@ -147,29 +147,6 @@ export async function cloudSyncAll(): Promise<void> {
   }
 }
 
-/** Dados da época do "código da família" (sem login): traz para a conta dos pais e esquece o código. */
-export async function migrateLegacy(): Promise<string> {
-  const code = cloud.legacyCode();
-  if (!code || !cloud.validCode(code)) return "";
-  try {
-    const regDoc = await cloud.legacyGet(code, "registry", "main");
-    if (regDoc) adoptRegistry(mergeRegistry(S.REG, JSON.parse(regDoc.json)));
-    let n = 0;
-    for (const kid of S.REG.profiles.filter(p => !p.admin)) {
-      const doc = await cloud.legacyGet(code, "progress", kid.id);
-      if (!doc) continue;
-      const merged = mergeProgress(kid.id === S.ACTIVE.id ? S.P : loadProgress(kid.id), JSON.parse(doc.json));
-      persistProgress(kid.id, merged);
-      if (kid.id === S.ACTIVE.id) S.P = loadProgress(kid.id);
-      n++;
-    }
-    cloud.clearLegacyCode();
-    return n ? `Trouxe ${n} aluno(s) do código antigo para esta conta.` : "";
-  } catch {
-    return "Não consegui ler o código antigo agora; ele continua guardado para tentar de novo.";
-  }
-}
-
 const field = (ph: string, type = "text") => { const i = document.createElement("input"); i.placeholder = ph; i.type = type; i.autocomplete = "off"; i.setAttribute("autocapitalize", "none"); return i; };
 
 /** Linha "usuário e senha" de um aluno: mostra o acesso atual e deixa os pais criar um novo. Usada no painel e no cartão do aluno. */

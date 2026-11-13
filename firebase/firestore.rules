@@ -32,8 +32,6 @@ service cloud.firestore {
       allow create, update: if signedIn() && collection == 'progress' && validDoc()
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.family == family
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kid == docId;
-      // família antiga (código aleatório de 32 caracteres, sem login): só leitura, para migrar para a conta dos pais
-      allow get: if family.size() == 32;
       allow list, delete: if false;
     }
   }
