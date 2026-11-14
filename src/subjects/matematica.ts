@@ -329,6 +329,8 @@ const divPair = (r: Rnd, st: StageLadder): [number, number] => [Math.max(2, math
 
 function mathStageGen(g: number, st: StageLadder, r: Rnd, tier: number): GenCore {
   const BOX = `<span class="math-box">⬜</span>`;
+  // conta armada como no papel: um número embaixo do outro, o sinal, o traço e o resultado a descobrir
+  const stacked = (a: number, b: number, sign: "+" | "−" | "×") => colCalc(String(a), String(b), sign, "?");
 
   // --- NÍVEL 3 (Mestre): problemas para pensar, só com o que a série já estudou ---
   if (tier >= 3) {
@@ -510,7 +512,7 @@ function mathStageGen(g: number, st: StageLadder, r: Rnd, tier: number): GenCore
         tier: 1,
       };
     }
-    return { prompt: `${fmt(a)} + ${fmt(b)} = ${BOX}`, answer: total, steps: addSubSteps(a, b, "add"), visual: st.d === 1 ? dots(a, "a") + dots(b, "b") : undefined, tier: 1 };
+    return { prompt: stacked(a, b, "+"), speakPrompt: `${a} mais ${b}`, answer: total, steps: addSubSteps(a, b, "add"), visual: st.d === 1 ? dots(a, "a") + dots(b, "b") : undefined, tier: 1 };
   }
 
   if (op === "sub") {
@@ -537,7 +539,7 @@ function mathStageGen(g: number, st: StageLadder, r: Rnd, tier: number): GenCore
         tier: 1,
       };
     }
-    return { prompt: `${fmt(a)} − ${fmt(b)} = ${BOX}`, answer: diff, steps: addSubSteps(a, b, "sub"), visual: st.d === 1 ? dots(a) : undefined, tier: 1 };
+    return { prompt: stacked(a, b, "−"), speakPrompt: `${a} menos ${b}`, answer: diff, steps: addSubSteps(a, b, "sub"), visual: st.d === 1 ? dots(a) : undefined, tier: 1 };
   }
 
   if (op === "mul") {
@@ -564,7 +566,7 @@ function mathStageGen(g: number, st: StageLadder, r: Rnd, tier: number): GenCore
         tier: 1,
       };
     }
-    return { prompt: `${fmt(a)} × ${fmt(b)} = ${BOX}`, answer: prod, steps: mulSteps(a, b), tier: 1 };
+    return { prompt: stacked(a, b, "×"), speakPrompt: `${a} vezes ${b}`, answer: prod, steps: mulSteps(a, b), tier: 1 };
   }
 
   const [b, q] = divPair(r, st), a = b * q;

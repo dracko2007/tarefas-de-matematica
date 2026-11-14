@@ -79,7 +79,7 @@ export function dots(n: number, cls = "a"): string {
 export function colCalc(
   a: string,
   b: string,
-  op: "+" | "-" | "×" | "÷",
+  op: "+" | "-" | "−" | "×" | "÷",
   result?: string,
   activeCol?: number,
   carries: string[] = []
