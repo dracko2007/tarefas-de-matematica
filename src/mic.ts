@@ -5,6 +5,44 @@ import { PronunciationDetector } from "./pronunciationDetector";
 import { S } from "./state";
 import { $ } from "./ui";
 import { getSubjectLang } from "./lesson";
+import { speak } from "./gen";
+import { matchSpoken } from "./voiceAnswer";
+
+/** Matemática: a criança diz a resposta (ex.: "vinte") e o app toca na alternativa correspondente. */
+function setupMicAnswer(q: Problem, micBtn: HTMLButtonElement, feedbackEl: HTMLDivElement) {
+  micBtn.hidden = false;
+  micBtn.textContent = "🎤 Responder falando";
+  const showMsg = (msg: string, cls: string) => {
+    feedbackEl.hidden = false;
+    feedbackEl.className = "mic-feedback " + cls;
+    feedbackEl.textContent = msg;
+  };
+  const done = () => { micBtn.classList.remove("mic-listening"); S.micRecognizer = null; };
+  micBtn.onclick = () => {
+    if (S.micRecognizer) { S.micRecognizer.stop(); return; }
+    const buttons = Array.from(document.querySelectorAll("#q-choices .choice")) as HTMLButtonElement[];
+    if (!buttons.length || buttons[0].disabled) return;
+    void speak(""); // cala a leitura do enunciado para o microfone não ouvi-la
+    feedbackEl.hidden = true;
+    micBtn.classList.add("mic-listening");
+    try {
+      S.micRecognizer = new SpeechRecognizer({ language: "pt-BR", interimResults: false, maxAlternatives: 5 });
+      S.micRecognizer.setResultCallback((result) => {
+        done();
+        const heard = result.alternatives?.length ? result.alternatives : [result.transcript];
+        const i = matchSpoken(heard, buttons.map((b) => b.textContent ?? ""));
+        if (i < 0) return showMsg(`Ouvi "${result.transcript}". Não achei essa resposta, tente de novo.`, "mic-warn");
+        buttons[i].click();
+      });
+      S.micRecognizer.setErrorCallback((err) => { done(); showMsg(err, "mic-bad"); });
+      S.micRecognizer.setEndCallback(done);
+      S.micRecognizer.start();
+    } catch (e) {
+      done();
+      showMsg(String((e as Error).message ?? e), "mic-bad");
+    }
+  };
+}
 
 export function setupMicPractice(q: Problem) {
   const micBtn = $("btn-mic") as HTMLButtonElement;
@@ -16,6 +54,9 @@ export function setupMicPractice(q: Problem) {
   S.micRecognizer = null;
 
   const micLang = getSubjectLang(S.CURRENT_SUBJ) as "en-US" | "pt-BR" | "ja-JP";
+  const hasSTT = !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  if (S.CURRENT_SUBJ === "math" && hasSTT) { micBtn.hidden = false; setupMicAnswer(q, micBtn, feedbackEl); return; }
+  micBtn.textContent = "🎤 Falar";
   const supportsMic = (S.CURRENT_SUBJ === "engl" || S.CURRENT_SUBJ === "koku")
     && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
   if (!supportsMic) { micBtn.hidden = true; return; }

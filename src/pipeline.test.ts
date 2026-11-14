@@ -11,6 +11,7 @@ import { speechSegments, PAUSE_LONG_MS, PAUSE_SHORT_MS } from "./speech";
 import { TABUADA_DO } from "./subjects/tabuada";
 import { MATH_TOPICS } from "./subjects/matematica";
 import { generateTopicProblems } from "./core";
+import { matchSpoken, wordsToNumber, parseNumeric } from "./voiceAnswer";
 import { mergeProgress, mergeRegistry } from "./merge";
 import { trackOf, tracksIn, nextInTrack, suggestNext, placementPlan, placementPassed } from "./tracks";
 import { KANJI_G1, KANJI_G2 } from "./subjects/kanji_g12";
@@ -869,5 +870,30 @@ describe("trilhas da Matemática e nivelamento", () => {
     res[plan[1].id] = { a: 5, c: 3 };
     assert.deepEqual(placementPassed(plan, res), [plan[0].id], "depois de uma falha nada é sugerido");
     assert.deepEqual(placementPassed(plan, { [plan[0].id]: { a: 4, c: 4 } }), [], "teste incompleto não conta");
+  });
+});
+
+describe("resposta falada (Matemática)", () => {
+  test("por extenso e em dígitos", () => {
+    assert.equal(wordsToNumber("vinte"), 20);
+    assert.equal(wordsToNumber("cento e vinte e três"), 123);
+    assert.equal(wordsToNumber("dois mil e quinhentos"), 2500);
+    assert.equal(wordsToNumber("mil"), 1000);
+    assert.equal(wordsToNumber("três"), 3);
+    assert.equal(parseNumeric("1.250"), 1250);
+    assert.equal(parseNumeric("2,5"), 2.5);
+    assert.equal(parseNumeric("−3"), -3);
+    assert.equal(parseNumeric("1/2"), null);
+  });
+  test("acha a alternativa", () => {
+    const ch = ["12", "20", "02", "200"];
+    assert.equal(matchSpoken(["vinte"], ch), 1);
+    assert.equal(matchSpoken(["20"], ch), 1);
+    assert.equal(matchSpoken(["é o vinte"], ch), 1);
+    assert.equal(matchSpoken(["blá", "doze"], ch), 0);
+    assert.equal(matchSpoken(["duzentos"], ch), 3);
+    assert.equal(matchSpoken(["trinta"], ch), -1);
+    assert.equal(matchSpoken(["1.000"], ["1.000", "100"]), 0);
+    assert.equal(matchSpoken(["sim"], ["Sim", "Não"]), 0);
   });
 });

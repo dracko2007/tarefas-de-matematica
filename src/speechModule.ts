@@ -12,6 +12,7 @@ export interface SpeechRecognitionResult {
   transcript: string;
   confidence: number;
   isFinal: boolean;
+  alternatives?: string[]; // outras hipóteses do reconhecedor (maxAlternatives > 1)
 }
 
 export interface TTSConfig {
@@ -61,10 +62,13 @@ export class SpeechRecognizer {
         const confidence = event.results[i][0].confidence;
         const isFinal = event.results[i].isFinal;
 
-        this.results.push({ transcript, confidence, isFinal });
+        const alternatives: string[] = [];
+        for (let j = 0; j < event.results[i].length; j++) alternatives.push(event.results[i][j].transcript);
+
+        this.results.push({ transcript, confidence, isFinal, alternatives });
 
         if (isFinal) {
-          this.onResult?.({ transcript, confidence, isFinal });
+          this.onResult?.({ transcript, confidence, isFinal, alternatives });
         }
       }
     };
