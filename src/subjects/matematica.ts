@@ -24,6 +24,7 @@ function addSubSteps(a: number, b: number, op: "add" | "sub"): Step[] {
   });
 
   const carries: string[] = new Array(digits + 1).fill(" ");
+  const borrow: Record<number, { ten?: boolean; cut?: string }> = {};
   let carry = 0;
   for (let col = 0; col < digits; col++) {
     const da = +as[as.length - 1 - col] || 0;
@@ -48,25 +49,31 @@ function addSubSteps(a: number, b: number, op: "add" | "sub"): Step[] {
       });
     } else {
       let curA = da - carry;
+      const startCarry = carry;
       let borrowText = "";
       if (curA < db) {
         const before = curA;
         curA += 10;
         carry = 1;
         borrowText = ` Como ${before} é menor que ${db}, pedimos 1 emprestado (${before} vira ${curA}).`;
+        if (startCarry === 0 || before >= 0) borrow[col] = { ...borrow[col], ten: true };
+        // risca o dígito da esquerda e escreve um a menos; zeros viram 9 e emprestam do seguinte
+        let j = col + 1;
+        while (j < digits && (+as[as.length - 1 - j] || 0) === 0) { borrow[j] = { ...borrow[j], cut: "9" }; j++; }
+        if (j < digits) borrow[j] = { ...borrow[j], cut: String((+as[as.length - 1 - j] || 0) - 1) };
       } else {
         carry = 0;
       }
       const diff = curA - db;
       steps.push({
         text: `Coluna das ${colName}:${borrowText} ${curA} − ${db} = ${diff}. Escreva ${diff}.`,
-        html: colCalc(as, bs, "-", partialResult(rs, col), col, [...carries]),
+        html: colCalc(as, bs, "-", partialResult(rs, col), col, [...carries], structuredClone(borrow)),
       });
     }
   }
   steps.push({
     text: `Pronto! O resultado é ${fmt(res)}.`,
-    html: colCalc(as, bs, OPCH[op], rs),
+    html: colCalc(as, bs, OPCH[op], rs, undefined, [], structuredClone(borrow)),
   });
   return steps;
 }

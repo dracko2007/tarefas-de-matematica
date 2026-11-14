@@ -82,7 +82,9 @@ export function colCalc(
   op: "+" | "-" | "−" | "×" | "÷",
   result?: string,
   activeCol?: number,
-  carries: string[] = []
+  carries: string[] = [],
+  // empréstimo na subtração, por posição a partir da direita: "ten" = 1 pequeno antes do dígito; "cut" = dígito riscado com o novo valor
+  borrow: Record<number, { ten?: boolean; cut?: string }> = {}
 ): string {
   const digits = Math.max(a.length, b.length, (result ?? "").length) + 1;
   const A = a.padStart(digits), B = b.padStart(digits), R = (result ?? "").padStart(digits);
@@ -97,9 +99,15 @@ export function colCalc(
   for (let i = 0; i < digits; i++) carryRow += cell(C[i], i, "carry");
   carryRow += "</tr>";
 
-  const rowA = "<tr>" + '<td class="sign"></td>' + Array.from(A).map((c, i) => cell(c, i)).join("") + "</tr>";
+  const cellA = (c: string, i: number) => {
+    const m = borrow[digits - 1 - i];
+    if (!m || c.trim() === "") return cell(c, i);
+    const inner = (m.ten ? `<span class="ten">1</span>` : "") + (m.cut !== undefined ? `<span class="cut">${c}</span><span class="newv">${m.cut}</span>` : c);
+    return cell(inner, i);
+  };
+  const rowA = "<tr>" + '<td class="sign"></td>' + Array.from(A).map((c, i) => cellA(c, i)).join("") + "</tr>";
   const rowB = `<tr><td class="sign">${op}</td>` + Array.from(B).map((c, i) => cell(c, i)).join("") + "</tr>";
-  const rule = '<tr class="rule">' + `<td></td>`.repeat(digits) + "</tr>";
+  const rule = '<tr class="rule">' + `<td class="sign"></td>` + `<td></td>`.repeat(digits) + "</tr>";
   const rowR =
     "<tr>" +
     '<td class="sign"></td>' +

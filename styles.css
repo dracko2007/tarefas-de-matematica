@@ -346,6 +346,9 @@ h2{margin:.3em 0 .6em}
 .colcalc td.result{color:var(--pri-dark)}
 .colcalc td.active{background:#fff3bf;border-radius:8px}
 .colcalc td.dimmed{opacity:.25}
+.colcalc .ten{position:absolute;left:2px;top:2px;font-size:.85rem;color:var(--bad)}
+.colcalc .cut{text-decoration:line-through;text-decoration-thickness:3px;text-decoration-color:var(--bad)}
+.colcalc .newv{position:absolute;right:3px;top:0;font-size:.85rem;color:var(--bad)}
 .dotrow{display:flex;gap:6px;flex-wrap:wrap;max-width:340px}
 .dot{width:26px;height:26px;border-radius:50%;background:#ff8787;box-shadow:inset 0 -4px 0 rgba(0,0,0,.12)}
 .dot.b{background:#74c0fc}
