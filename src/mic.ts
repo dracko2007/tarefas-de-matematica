@@ -57,9 +57,19 @@ export function setupMicPractice(q: Problem) {
   const hasSTT = !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
   if (S.CURRENT_SUBJ === "math" && hasSTT) { micBtn.hidden = false; setupMicAnswer(q, micBtn, feedbackEl); return; }
   micBtn.textContent = "🎤 Falar";
-  const supportsMic = (S.CURRENT_SUBJ === "engl" || S.CURRENT_SUBJ === "koku")
-    && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const supportsMic = S.CURRENT_SUBJ === "math" || S.CURRENT_SUBJ === "engl" || S.CURRENT_SUBJ === "koku";
   if (!supportsMic) { micBtn.hidden = true; return; }
+  if (!hasSTT) {
+    // Em vez de sumir em silêncio (Firefox, Chromium sem chaves do Google), explica o motivo.
+    micBtn.hidden = false;
+    micBtn.textContent = S.CURRENT_SUBJ === "math" ? "🎤 Responder falando" : "🎤 Falar";
+    micBtn.onclick = () => {
+      feedbackEl.hidden = false;
+      feedbackEl.className = "mic-feedback mic-warn";
+      feedbackEl.textContent = "Este navegador não tem reconhecimento de voz. Abra o app no Google Chrome ou no Microsoft Edge para usar o microfone.";
+    };
+    return;
+  }
 
   const expected = q.speakAnswer ?? q.answerText ?? String(q.answer);
   micBtn.hidden = false;
