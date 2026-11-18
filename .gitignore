@@ -11,3 +11,4 @@ data/
 .claude/settings.local.json
 dist-site/
 app.js
+whisper.js

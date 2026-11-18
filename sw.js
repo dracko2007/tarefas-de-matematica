@@ -40,6 +40,8 @@ self.addEventListener("fetch", (event) => {
   // Estratégia Network-First: tenta a rede (pega atualizações na hora); se
   // falhar (offline), cai no cache; se nem isso existir, serve o app shell
   // para navegações em vez de estourar um TypeError com respondWith(undefined).
+  // Modelo de voz (Hugging Face) e wasm (/ort/) são pesados e têm cache próprio: não passam pelo SW.
+  if (new URL(event.request.url).origin !== self.location.origin || event.request.url.includes("/ort/")) return;
   event.respondWith(
     fetch(event.request)
       .then((response) => {

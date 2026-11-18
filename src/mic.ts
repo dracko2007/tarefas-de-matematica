@@ -1,12 +1,23 @@
 // mic.ts — gerado a partir de app.ts (divisão por área); veja README.
 import { Problem } from "./core";
 import { SpeechRecognizer } from "./speechModule";
+import { WhisperRecognizer, hasWhisperSupport } from "./whisperRecognizer";
 import { PronunciationDetector } from "./pronunciationDetector";
 import { S } from "./state";
 import { $ } from "./ui";
 import { getSubjectLang } from "./lesson";
 import { speak } from "./gen";
 import { matchSpoken } from "./voiceAnswer";
+
+/** Reconhecedor nativo (Chrome/Edge) ou, no Firefox, o Whisper que roda no aparelho. */
+type Recognizer = SpeechRecognizer | WhisperRecognizer;
+const hasNativeSTT = () => !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+function newRecognizer(config: ConstructorParameters<typeof SpeechRecognizer>[0], onStatus: (s: string) => void): Recognizer {
+  if (hasNativeSTT()) return new SpeechRecognizer(config);
+  const r = new WhisperRecognizer(config);
+  r.setStatusCallback(onStatus);
+  return r;
+}
 
 /** Matemática: a criança diz a resposta (ex.: "vinte") e o app toca na alternativa correspondente. */
 function setupMicAnswer(q: Problem, micBtn: HTMLButtonElement, feedbackEl: HTMLDivElement) {
@@ -26,7 +37,7 @@ function setupMicAnswer(q: Problem, micBtn: HTMLButtonElement, feedbackEl: HTMLD
     feedbackEl.hidden = true;
     micBtn.classList.add("mic-listening");
     try {
-      S.micRecognizer = new SpeechRecognizer({ language: "pt-BR", interimResults: false, maxAlternatives: 5 });
+      S.micRecognizer = newRecognizer({ language: "pt-BR", interimResults: false, maxAlternatives: 5 }, (m) => showMsg(m, "mic-warn"));
       S.micRecognizer.setResultCallback((result) => {
         done();
         const heard = result.alternatives?.length ? result.alternatives : [result.transcript];
@@ -54,7 +65,7 @@ export function setupMicPractice(q: Problem) {
   S.micRecognizer = null;
 
   const micLang = getSubjectLang(S.CURRENT_SUBJ) as "en-US" | "pt-BR" | "ja-JP";
-  const hasSTT = !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const hasSTT = hasNativeSTT() || hasWhisperSupport();
   if (S.CURRENT_SUBJ === "math" && hasSTT) { micBtn.hidden = false; setupMicAnswer(q, micBtn, feedbackEl); return; }
   micBtn.textContent = "🎤 Falar";
   const supportsMic = S.CURRENT_SUBJ === "math" || S.CURRENT_SUBJ === "engl" || S.CURRENT_SUBJ === "koku";
@@ -66,7 +77,7 @@ export function setupMicPractice(q: Problem) {
     micBtn.onclick = () => {
       feedbackEl.hidden = false;
       feedbackEl.className = "mic-feedback mic-warn";
-      feedbackEl.textContent = "Este navegador não tem reconhecimento de voz. Abra o app no Google Chrome ou no Microsoft Edge para usar o microfone.";
+      feedbackEl.textContent = "Este navegador não consegue gravar a voz. Atualize o navegador ou abra o app no Google Chrome ou no Microsoft Edge.";
     };
     return;
   }
@@ -78,7 +89,7 @@ export function setupMicPractice(q: Problem) {
     feedbackEl.hidden = true;
     micBtn.classList.add("mic-listening");
     try {
-      S.micRecognizer = new SpeechRecognizer({ language: micLang, interimResults: false });
+      S.micRecognizer = newRecognizer({ language: micLang, interimResults: false }, (m) => { feedbackEl.hidden = false; feedbackEl.className = "mic-feedback mic-warn"; feedbackEl.textContent = m; });
       S.micRecognizer.setResultCallback((result) => {
         micBtn.classList.remove("mic-listening");
         S.micRecognizer = null;

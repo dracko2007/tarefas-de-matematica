@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 const FILES = [
   "index.html", "app.js", "styles.css", "sw.js", "manifest.json",
   "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png",
-  "mario-world.html", "three.module.min.js", "robots.txt",
+  "mario-world.html", "three.module.min.js", "robots.txt", "whisper.js",
 ];
 rmSync("dist-site", { recursive: true, force: true });
 mkdirSync("dist-site");
@@ -13,6 +13,9 @@ for (const f of FILES) {
   if (!existsSync(f)) throw new Error(`arquivo do site não encontrado: ${f}`);
   cpSync(f, `dist-site/${f}`);
 }
+// wasm do ONNX Runtime (Whisper no navegador) servido do próprio site, sem CDN
+mkdirSync("dist-site/ort");
+for (const f of ["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]) cpSync(`node_modules/onnxruntime-web/dist/${f}`, `dist-site/ort/${f}`);
 // versão do cache = hash do conteúdo: qualquer mudança no site invalida o cache antigo
 const hash = createHash("sha1");
 for (const f of FILES.filter((x) => x !== "sw.js").sort()) hash.update(readFileSync(`dist-site/${f}`));

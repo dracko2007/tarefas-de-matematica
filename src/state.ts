@@ -6,6 +6,7 @@ import type { Phase, Problem, Lesson } from "./core";
 import type { SubjectId } from "./gen";
 import type { ProfessorContext, ProfessorFetch, ProfessorStatus, AnswerLog, Assessment } from "./professorLLM";
 import type { SpeechRecognizer } from "./speechModule";
+import type { WhisperRecognizer } from "./whisperRecognizer";
 
 export interface State {
   CURRENT_TRACK: string;
@@ -37,7 +38,7 @@ export interface State {
   breakTimerInterval: number | null;
   breakSecondsLeft: number;
   breakResumeCb: (() => void) | null;
-  micRecognizer: SpeechRecognizer | null;
+  micRecognizer: SpeechRecognizer | WhisperRecognizer | null;
   exSteps: Problem["steps"];
   exIdx: number;
   exOnClose: (() => void) | null;
