@@ -179,6 +179,10 @@ const determineSeverity = (
 
 // ============ MAIN DETECTOR ============
 
+/** Palavras para comparar: o reconhecedor de voz não escreve pontuação nem maiúsculas ("Goodbye!" → "goodbye"). */
+const wordsOf = (text: string): string[] =>
+  text.normalize("NFC").toLowerCase().replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{M}\p{N}']+/gu, " ").split(" ").filter((w) => w.length > 0);
+
 export class PronunciationDetector {
   private language: "en-US" | "pt-BR" | "ja-JP";
 
@@ -190,8 +194,8 @@ export class PronunciationDetector {
    * Analisar pronunciação completa (frase inteira)
    */
   analyze(expected: string, actual: string): PronunciationAnalysis {
-    const expectedWords = expected.split(/\s+/).filter(w => w.length > 0);
-    const actualWords = actual.split(/\s+/).filter(w => w.length > 0);
+    const expectedWords = wordsOf(expected);
+    const actualWords = wordsOf(actual);
 
     const errors: PronunciationError[] = [];
     const phoneticallyClose: string[] = [];

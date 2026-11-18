@@ -900,3 +900,15 @@ describe("resposta falada (Matemática)", () => {
     assert.equal(matchSpoken(["sim"], ["Sim", "Não"]), 0);
   });
 });
+
+describe("PronunciationDetector — pontuação e maiúsculas não contam", () => {
+  const d = new PronunciationDetector("en-US");
+  test("ignora ? e ! que a voz não escreve", () => {
+    assert.equal(d.analyze("How are you?", "how are you").accuracyPercent, 100);
+    assert.equal(d.analyze("Goodbye!", "goodbye").accuracyPercent, 100);
+    assert.equal(d.analyze("Hello, I'm Ana.", "Hello I’m Ana").accuracyPercent, 100);
+  });
+  test("palavra errada continua errada", () => {
+    assert.ok(d.analyze("How are you?", "how old you").accuracyPercent < 100);
+  });
+});
