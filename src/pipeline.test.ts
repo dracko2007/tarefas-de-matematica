@@ -879,6 +879,9 @@ describe("resposta falada (Matemática)", () => {
     assert.equal(wordsToNumber("cento e vinte e três"), 123);
     assert.equal(wordsToNumber("dois mil e quinhentos"), 2500);
     assert.equal(wordsToNumber("mil"), 1000);
+    assert.equal(wordsToNumber("Vinte-e-dois."), 22);
+    assert.equal(wordsToNumber("vinte e 3"), 23);
+    assert.equal(wordsToNumber("Meia."), 6);
     assert.equal(wordsToNumber("três"), 3);
     assert.equal(parseNumeric("1.250"), 1250);
     assert.equal(parseNumeric("2,5"), 2.5);

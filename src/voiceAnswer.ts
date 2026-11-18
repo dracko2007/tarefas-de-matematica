@@ -4,8 +4,9 @@
 const norm = (s: string): string =>
   s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9,.\s−-]/g, " ").replace(/\s+/g, " ").trim();
 
+// "meia" = seis, como se diz ao telefone
 const WORDS: Record<string, number> = {
-  zero: 0, um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9,
+  zero: 0, um: 1, uma: 1, meia: 6, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9,
   dez: 10, onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14, quinze: 15, dezesseis: 16, dezasseis: 16,
   dezessete: 17, dezassete: 17, dezoito: 18, dezenove: 19, dezanove: 19,
   vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90,
@@ -13,11 +14,14 @@ const WORDS: Record<string, number> = {
   seiscentos: 600, setecentos: 700, oitocentos: 800, novecentos: 900,
 };
 
-/** "dois mil e quinhentos" → 2500; null se não houver nenhuma palavra de número */
+/** "dois mil e quinhentos" → 2500; null se não houver nenhuma palavra de número.
+ *  Aceita o que o Whisper escreve: "vinte-e-dois.", "vinte e 3", "Dois mil". */
 export function wordsToNumber(text: string): number | null {
   let total = 0, cur = 0, seen = false;
-  for (const t of norm(text).split(" ")) {
+  for (const raw of norm(text).replace(/(?<=[a-z])-(?=[a-z])/g, " ").split(" ")) {
+    const t = raw.replace(/[.,]+$/, "");
     if (t in WORDS) { cur += WORDS[t]; seen = true; }
+    else if (/^\d{1,2}$/.test(t) && seen) cur += Number(t); // "vinte e 3"
     else if (t === "mil") { total += (cur || 1) * 1000; cur = 0; seen = true; }
     else if (t === "milhao" || t === "milhoes") { total += (cur || 1) * 1e6; cur = 0; seen = true; }
   }

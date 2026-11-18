@@ -47,7 +47,7 @@ export class WhisperRecognizer {
     try {
       // O modelo carrega enquanto a criança fala; a gravação não espera o download.
       const engine = import(/* @vite-ignore */ new URL("whisper.js", document.baseURI).href) as Promise<typeof import("./whisperEngine")>;
-      const ready = engine.then((m) => m.load((p) => this.onStatus?.(`Baixando o modelo de voz… ${p}% (só na primeira vez)`)));
+      const ready = engine.then((m) => m.load((p) => this.onStatus?.(`Baixando o modelo de voz… ${p}% (cerca de 250 MB, só na primeira vez)`)));
       ready.catch(() => {});
 
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });

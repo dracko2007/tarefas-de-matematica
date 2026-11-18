@@ -11,7 +11,7 @@ ort.wasmPaths = {
   wasm: new URL("ort/ort-wasm-simd-threaded.wasm", document.baseURI).href,
 };
 
-const MODEL = "Xenova/whisper-base";
+const MODEL = "Xenova/whisper-small";
 const LANG_NAME = { "pt-BR": "portuguese", "en-US": "english", "ja-JP": "japanese" } as const;
 
 let asr: any = null;
@@ -38,6 +38,6 @@ export function load(onProgress: (percent: number) => void): Promise<void> {
 }
 
 export async function transcribe(audio: Float32Array, language: keyof typeof LANG_NAME): Promise<string> {
-  const out = await asr(audio, { language: LANG_NAME[language], task: "transcribe" });
+  const out = await asr(audio, { language: LANG_NAME[language], task: "transcribe", max_new_tokens: 40 }); // respostas são curtas: não deixa divagar
   return String(Array.isArray(out) ? out[0]?.text : out?.text ?? "").trim();
 }
