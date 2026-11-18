@@ -373,6 +373,10 @@ const STATIC_FILES = new Map([
   ['/mario-world.html', ['mario-world.html', 'text/html; charset=utf-8']],
   ['/three.module.min.js', ['three.module.min.js', 'text/javascript; charset=utf-8']],
   ['/favicon.ico', ['icon.svg', 'image/svg+xml']],
+  // Whisper no navegador (microfone no Firefox): bundle + wasm do ONNX Runtime, como em dist-site/
+  ['/whisper.js', ['whisper.js', 'text/javascript; charset=utf-8']],
+  ['/ort/ort-wasm-simd-threaded.mjs', ['node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs', 'text/javascript; charset=utf-8']],
+  ['/ort/ort-wasm-simd-threaded.wasm', ['node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', 'application/wasm']],
 ]);
 
 function serveStatic(req, res, pathname) {

@@ -76,6 +76,8 @@ export class WhisperRecognizer {
       this.onError?.(
         err.name === "NotAllowedError" ? "Permissão de microfone negada. Autorize o microfone nas configurações do navegador."
         : err.name === "NotFoundError" ? "Nenhum microfone disponível."
+        : /NetworkError|Failed to fetch|Load failed/i.test(err.message ?? "")
+          ? "Não consegui baixar o modelo de voz. Confira a internet (e se algum bloqueador impede huggingface.co) e tente de novo."
         : `Não consegui reconhecer a voz neste navegador (${err.message ?? err}).`);
     } finally {
       this.onEnd?.();
