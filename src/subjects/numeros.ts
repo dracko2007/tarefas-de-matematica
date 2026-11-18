@@ -623,7 +623,7 @@ function ate100Gen(r: Rnd, tier = 1): GenCore {
     const m = ri(r, 0, 2);
     if (m === 0) {
       const dd = ri(r, 1, 9);
-      return N("Que número o material dourado mostra?", 10 * dd + u, S(
+      return N("Que número as barras e os cubinhos mostram juntos?", 10 * dd + u, S(
         `Conte as barras de 10 em 10: ${Array.from({ length: dd }, (_, i) => 10 * (i + 1)).join(", ")}.`,
         u ? `Agora os cubinhos, continuando: ${Array.from({ length: u }, (_, i) => 10 * dd + i + 1).join(", ")}. Total: ${10 * dd + u}.` : `Não há cubinhos soltos. Total: ${10 * dd}.`), blocks(0, dd, u));
     }

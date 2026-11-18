@@ -7,7 +7,7 @@ import { S } from "./state";
 import { $ } from "./ui";
 import { getSubjectLang } from "./lesson";
 import { speak } from "./gen";
-import { matchSpoken } from "./voiceAnswer";
+import { matchSpoken, promptNamesAnswer } from "./voiceAnswer";
 
 /** Reconhecedor nativo (Chrome/Edge) ou, no Firefox, o Whisper que roda no aparelho. */
 type Recognizer = SpeechRecognizer | WhisperRecognizer;
@@ -36,17 +36,22 @@ function setupMicAnswer(q: Problem, micBtn: HTMLButtonElement, feedbackEl: HTMLD
     void speak(""); // cala a leitura do enunciado para o microfone não ouvi-la
     feedbackEl.hidden = true;
     micBtn.classList.add("mic-listening");
+    let heardAny = false; // resultado ou erro já avisou o usuário; se não, o fim da gravação avisa
     try {
       S.micRecognizer = newRecognizer({ language: "pt-BR", interimResults: false, maxAlternatives: 5 }, (m) => showMsg(m, "mic-warn"));
       S.micRecognizer.setResultCallback((result) => {
+        heardAny = true;
         done();
         const heard = result.alternatives?.length ? result.alternatives : [result.transcript];
         const i = matchSpoken(heard, buttons.map((b) => b.textContent ?? ""));
         if (i < 0) return showMsg(`Ouvi "${result.transcript}". Não achei essa resposta, tente de novo.`, "mic-warn");
         buttons[i].click();
       });
-      S.micRecognizer.setErrorCallback((err) => { done(); showMsg(err, "mic-bad"); });
-      S.micRecognizer.setEndCallback(done);
+      S.micRecognizer.setErrorCallback((err) => { heardAny = true; done(); showMsg(err, "mic-bad"); });
+      S.micRecognizer.setEndCallback(() => {
+        done();
+        if (!heardAny) showMsg("Não ouvi nada. Confira se o microfone está ligado e tente de novo.", "mic-warn");
+      });
       S.micRecognizer.start();
     } catch (e) {
       done();
@@ -66,7 +71,11 @@ export function setupMicPractice(q: Problem) {
 
   const micLang = getSubjectLang(S.CURRENT_SUBJ) as "en-US" | "pt-BR" | "ja-JP";
   const hasSTT = hasNativeSTT() || hasWhisperSupport();
-  if (S.CURRENT_SUBJ === "math" && hasSTT) { micBtn.hidden = false; setupMicAnswer(q, micBtn, feedbackEl); return; }
+  if (S.CURRENT_SUBJ === "math" && hasSTT) {
+    // Se a pergunta já diz o número ("Qual é o número noventa e oito?"), falar a resposta dispensaria ler os algarismos.
+    if (promptNamesAnswer(q.speakPrompt ?? q.prompt, q.answerText ?? String(q.answer))) { micBtn.hidden = true; return; }
+    micBtn.hidden = false; setupMicAnswer(q, micBtn, feedbackEl); return;
+  }
   micBtn.textContent = "🎤 Falar";
   const supportsMic = S.CURRENT_SUBJ === "math" || S.CURRENT_SUBJ === "engl" || S.CURRENT_SUBJ === "koku";
   if (!supportsMic) { micBtn.hidden = true; return; }
@@ -88,9 +97,11 @@ export function setupMicPractice(q: Problem) {
     if (S.micRecognizer) { S.micRecognizer.stop(); return; }
     feedbackEl.hidden = true;
     micBtn.classList.add("mic-listening");
+    let heardAny = false;
     try {
       S.micRecognizer = newRecognizer({ language: micLang, interimResults: false }, (m) => { feedbackEl.hidden = false; feedbackEl.className = "mic-feedback mic-warn"; feedbackEl.textContent = m; });
       S.micRecognizer.setResultCallback((result) => {
+        heardAny = true;
         micBtn.classList.remove("mic-listening");
         S.micRecognizer = null;
         const detector = new PronunciationDetector(micLang);
@@ -101,6 +112,7 @@ export function setupMicPractice(q: Problem) {
         feedbackEl.innerHTML = `<span class="mic-accuracy">${analysis.accuracyPercent}%</span> · ${heard}${analysis.suggestions[0] ? ` — ${analysis.suggestions[0]}` : ""}`;
       });
       S.micRecognizer.setErrorCallback((err) => {
+        heardAny = true;
         micBtn.classList.remove("mic-listening");
         S.micRecognizer = null;
         feedbackEl.hidden = false;
@@ -110,6 +122,11 @@ export function setupMicPractice(q: Problem) {
       S.micRecognizer.setEndCallback(() => {
         micBtn.classList.remove("mic-listening");
         S.micRecognizer = null;
+        if (!heardAny) {
+          feedbackEl.hidden = false;
+          feedbackEl.className = "mic-feedback mic-warn";
+          feedbackEl.textContent = "Não ouvi nada. Confira se o microfone está ligado e tente de novo.";
+        }
       });
       S.micRecognizer.start();
     } catch (e) {
