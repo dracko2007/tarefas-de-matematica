@@ -11,7 +11,8 @@ import { speechSegments, PAUSE_LONG_MS, PAUSE_SHORT_MS } from "./speech";
 import { TABUADA_DO } from "./subjects/tabuada";
 import { MATH_TOPICS } from "./subjects/matematica";
 import { generateTopicProblems } from "./core";
-import { matchSpoken, wordsToNumber, parseNumeric } from "./voiceAnswer";
+import { matchSpoken, wordsToNumber, parseNumeric, promptNamesAnswer } from "./voiceAnswer";
+import { kanaHeard } from "./kanaHomophones";
 import { mergeProgress, mergeRegistry } from "./merge";
 import { trackOf, tracksIn, nextInTrack, suggestNext, placementPlan, placementPassed } from "./tracks";
 import { KANJI_G1, KANJI_G2 } from "./subjects/kanji_g12";
@@ -910,5 +911,32 @@ describe("PronunciationDetector — pontuação e maiúsculas não contam", () =
   });
   test("palavra errada continua errada", () => {
     assert.ok(d.analyze("How are you?", "how old you").accuracyPercent < 100);
+  });
+});
+
+describe("voz: o número 1 e o japonês", () => {
+  test("'um' no enunciado não esconde o microfone, mas 'o número um?' sim", () => {
+    assert.equal(promptNamesAnswer("Qual é um número maior que 0?", "1"), false);
+    assert.equal(promptNamesAnswer("Quantas dezenas tem uma barra?", "1"), false);
+    assert.equal(promptNamesAnswer("Qual é o número <b>um</b>?", "1"), true);
+    assert.equal(matchSpoken(["um"], ["1", "2", "3"]), 0);
+  });
+  test("japonês: katakana vale como hiragana e há crédito parcial", () => {
+    const d = new PronunciationDetector("ja-JP");
+    assert.equal(d.analyze("さくら", "サクラ。").accuracyPercent, 100);
+    assert.equal(d.analyze("さくら", "さかな").accuracyPercent, 33);
+  });
+});
+
+describe("kokugo: a voz escreve kanji para uma sílaba de hiragana", () => {
+  test("shi vira 死 e o kana pedido", () => {
+    assert.equal(kanaHeard("死", "し"), "し");
+    assert.equal(kanaHeard("四。", "し"), "し");
+    assert.equal(kanaHeard("猫", "し"), "猫");
+    assert.equal(kanaHeard("死", "か"), "死");
+  });
+  test("shi falado e reconhecido como 死 conta como acerto", () => {
+    const d = new PronunciationDetector("ja-JP");
+    assert.equal(d.analyze("し", kanaHeard("死", "し")).accuracyPercent, 100);
   });
 });

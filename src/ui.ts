@@ -7,6 +7,7 @@ import { dailyGoal, phoneMinutes } from "./rules";
 import { renderDash } from "./dash";
 import { anzanStop, renderAnzanCfg } from "./anzan";
 import { startConverse } from "./converse";
+import { startJpConverse } from "./jpConverse";
 import { escapeHtml, renderProfessorGrades, stopProfessorRefill } from "./professor";
 import { stopFocusCam } from "./focuscam";
 import { stopYtTimer } from "./youtube";
@@ -149,6 +150,8 @@ $("btn-dash").onclick = () => { renderDash(); show("screen-dash"); };
 $("btn-anzan").onclick = () => { renderAnzanCfg(); show("screen-anzan-cfg"); };
 
 $("btn-converse").onclick = () => startConverse();
+
+$("btn-jconverse").onclick = () => startJpConverse();
 
 $("btn-professor").onclick = () => { renderProfessorGrades(); show("screen-professor-grades"); };
 

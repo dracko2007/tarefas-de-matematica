@@ -96,6 +96,7 @@
         <button id="btn-professor" class="action-tile" style="--t:#12b886"><span class="at-icon">🎓</span><span class="at-label">Professor Virtual</span><span class="at-desc">Explicações passo a passo</span></button>
         <button id="btn-dash" class="action-tile" style="--t:#f76707"><span class="at-icon">📊</span><span class="at-label">Meu Desempenho</span><span class="at-desc">Gráficos, tempo e histórico</span></button>
         <button id="btn-converse" class="action-tile" style="--t:#e64980"><span class="at-icon">💬</span><span class="at-label">Converse Comigo</span><span class="at-desc">Prática de conversação</span></button>
+      <button id="btn-jconverse" class="action-tile" style="--t:#7048e8" hidden><span class="at-icon">🗣️</span><span class="at-label">Converse em japonês</span><span class="at-desc">A professora conversa e corrige</span></button>
         <button id="btn-pwa-install" class="action-tile" style="--t:#2f9e44" hidden><span class="at-icon">📲</span><span class="at-label">Instalar App</span><span class="at-desc">Acesso rápido offline</span></button>
       </div>
     </div>
@@ -189,6 +190,25 @@
     <div class="home-row">
       <button id="btn-convo-next" class="ghost-btn">Novo assunto</button>
       <button id="btn-convo-close" class="ghost-btn">Voltar</button>
+    </div>
+  </section>
+  <!-- CONVERSA EM JAPONÊS (Kokugo) -->
+  <section id="screen-jconverse" class="screen" hidden>
+    <h2>🗣️ Converse em japonês</h2>
+    <p class="muted">Escolha um assunto e fale com a professora. Ela responde em japonês, pergunta de novo e corrige quando tiver algum erro. Você pode falar ou escrever.</p>
+    <label class="muted">Ano escolar: <select id="jconvo-grade">
+      <option value="1">1º ano</option><option value="2">2º ano</option><option value="3">3º ano</option>
+      <option value="4">4º ano</option><option value="5">5º ano</option><option value="6">6º ano</option>
+    </select></label>
+    <div id="jconvo-log" class="convo-log"></div>
+    <div class="convo-input-row">
+      <input id="jconvo-input" enterkeyhint="send" autocomplete="off" placeholder="Digite ou fale o que você quer">
+      <button id="btn-jconvo-send" class="big-btn">Enviar</button>
+    </div>
+    <div class="home-row">
+      <button id="btn-jconvo-mic" class="big-btn">🎤 Falar em japonês</button>
+      <button id="btn-jconvo-next" class="ghost-btn">Novo assunto</button>
+      <button id="btn-jconvo-close" class="ghost-btn">Voltar</button>
     </div>
   </section>
   <!-- PHASE MAP -->

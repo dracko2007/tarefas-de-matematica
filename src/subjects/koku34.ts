@@ -128,7 +128,7 @@ const KANYOUKU: readonly Row[] = [
   ["O que significa <b>耳が痛い</b>?", "ouvir algo verdadeiro e incômodo", ["ter dor de ouvido", "não ouvir bem", "ouvir uma música alta"], "耳が痛い: a crítica é verdadeira e dói ouvir."],
   ["O que significa <b>目が高い</b>?", "ter bom olho para julgar coisas boas", ["ser muito alto", "ter olhos grandes", "olhar para cima"], "目が高い: saber reconhecer qualidade."],
   ["O que significa <b>口が重い</b>?", "falar pouco", ["ter a boca pesada de verdade", "comer demais", "falar muito alto"], "口が重い: ser calado, não gostar de falar."],
-  ["O que significa <b>足を引っぱる</b>?", "atrapalhar os outros", ["puxar o pé de alguém", "caminhar devagar", "ajudar alguém"], "足を引っぱる: atrapalhar quem está tentando."],
+  ["O que significa <b>足を引っ張る</b>?", "atrapalhar os outros", ["puxar o pé de alguém", "caminhar devagar", "ajudar alguém"], "足を引っ張る: atrapalhar quem está tentando."],
   ["O que significa <b>猫の手も借りたい</b>?", "estar muito ocupado", ["gostar de gatos", "querer um gato", "estar com preguiça"], "Tão ocupado que aceitaria até a pata de um gato."],
   ["O que significa <b>腹が立つ</b>?", "ficar com raiva", ["ficar com fome", "ficar com sono", "ficar feliz"], "腹が立つ: sentir raiva."],
   ["O que significa <b>鼻が高い</b>?", "sentir orgulho", ["ter o nariz grande", "ser mentiroso", "estar resfriado"], "鼻が高い: ter orgulho de algo ou alguém."],
@@ -136,7 +136,7 @@ const KANYOUKU: readonly Row[] = [
 ];
 const KANYOUKU_LESSON = lesson("Você vai entender expressões do japonês cujo sentido vai além das palavras: as 慣用句.", [
   card("Expressões com partes do corpo 🙋", "Muitas 慣用句 usam partes do corpo: 手 (mão), 顔 (rosto), 耳 (orelha), 目 (olho), 口 (boca), 鼻 (nariz), 足 (pé).", [exJa("手が足りない", "falta gente"), exJa("顔が広い", "conhecer muita gente"), exJa("鼻が高い", "ter orgulho")]),
-  card("Mais expressões 💬", "耳が痛い: ouvir algo incômodo e verdadeiro. 目が高い: ter bom gosto. 口が重い: falar pouco. 足を引っぱる: atrapalhar.", [exJa("耳が痛い"), exJa("目が高い"), exJa("口が重い"), exJa("足を引っぱる")]),
+  card("Mais expressões 💬", "耳が痛い: ouvir algo incômodo e verdadeiro. 目が高い: ter bom gosto. 口が重い: falar pouco. 足を引っ張る: atrapalhar.", [exJa("耳が痛い"), exJa("目が高い"), exJa("口が重い"), exJa("足を引っ張る")]),
   card("Cuidado com o sentido literal ⚠️", "Ninguém tem o rosto largo de verdade: 顔が広い quer dizer conhecer muita gente. Aprenda o sentido da expressão inteira.", [exJa("猫の手も借りたい", "estar muito ocupado")]),
   card("Resumo ⭐", "慣用句 = expressão fixa com sentido próprio · muitas usam o corpo."),
 ], "Use uma 慣用句 por dia e explique o que ela quer dizer.");

@@ -81,5 +81,9 @@ export function promptNamesAnswer(promptText: string, answerText: string): boole
   const ans = parseNumeric(answerText);
   if (ans === null) return false;
   const plain = promptText.replace(/<[^>]*>/g, " ");
-  return wordsToNumber(plain) === ans;
+  // "um"/"uma" são artigos ("Qual é um número…", "uma dezena"): só contam como número no fim da pergunta ("o número um?")
+  const tokens = norm(plain).split(" ");
+  const last = tokens.length - 1;
+  const kept = tokens.filter((t, i) => (t !== "um" && t !== "uma") || i === last);
+  return wordsToNumber(kept.join(" ")) === ans;
 }

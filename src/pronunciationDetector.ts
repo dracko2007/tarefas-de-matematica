@@ -180,8 +180,13 @@ const determineSeverity = (
 // ============ MAIN DETECTOR ============
 
 /** Palavras para comparar: o reconhecedor de voz não escreve pontuação nem maiúsculas ("Goodbye!" → "goodbye"). */
-const wordsOf = (text: string): string[] =>
-  text.normalize("NFC").toLowerCase().replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{M}\p{N}']+/gu, " ").split(" ").filter((w) => w.length > 0);
+const wordsOf = (text: string, language: string): string[] => {
+  const words = text.normalize("NFC").toLowerCase().replace(/[’‘`]/g, "'")
+    .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)) // katakana → hiragana: a voz pode escrever de qualquer jeito
+    .replace(/[^\p{L}\p{M}\p{N}']+/gu, " ").split(" ").filter((w) => w.length > 0);
+  // Japonês não separa palavras por espaço: compara caractere a caractere para dar crédito parcial.
+  return language === "ja-JP" ? words.flatMap((w) => [...w]) : words;
+};
 
 export class PronunciationDetector {
   private language: "en-US" | "pt-BR" | "ja-JP";
@@ -194,8 +199,8 @@ export class PronunciationDetector {
    * Analisar pronunciação completa (frase inteira)
    */
   analyze(expected: string, actual: string): PronunciationAnalysis {
-    const expectedWords = wordsOf(expected);
-    const actualWords = wordsOf(actual);
+    const expectedWords = wordsOf(expected, this.language);
+    const actualWords = wordsOf(actual, this.language);
 
     const errors: PronunciationError[] = [];
     const phoneticallyClose: string[] = [];

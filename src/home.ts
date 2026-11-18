@@ -51,6 +51,7 @@ export function renderHome() {
   $("btn-anzan").hidden = S.CURRENT_SUBJ !== "math";
   $("btn-tabuada").hidden = S.CURRENT_SUBJ !== "math";
   $("btn-converse").hidden = S.CURRENT_SUBJ !== "engl" || !BACKEND_ENABLED;
+  $("btn-jconverse").hidden = S.CURRENT_SUBJ !== "koku" || !BACKEND_ENABLED;
   const grid = $("grade-grid");
   grid.innerHTML = "";
   for (const g of [1, 2, 3, 4, 5, 6]) {

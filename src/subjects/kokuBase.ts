@@ -96,12 +96,12 @@ export const KATAKANA: readonly JP[] = [
   ["レ", "re", "Um traço curvado só: re."],
   ["ロ", "ro", "Um quadrado fechado: ro."],
   ["ワ", "wa", "Um gancho aberto reto: wa."],
-  ["ヲ", "wo", "Parecido com ヲ, usado raramente: o/wo."],
+  ["ヲ", "wo", "É o katakana da partícula を, lida como 'o'. Quase não aparece em outras palavras."],
   ["ン", "n", "Dois tracinhos soltos: n."]
 ];
 export const KOTOWAZA: readonly JP[] = [
   ["花より団子", "Bolinho antes de flor: o prático vale mais que o bonito.", "Dango (doce) vale mais que flor."],
-  ["十人十色", "Dez pessoas, dez cores: cada um tem seu gosto.", "Variedade de opiniões."],
+  ["十人十色", "Dez pessoas, dez gostos: cada um tem sua preferência.", "Variedade de opiniões."],
   ["一石二鳥", "Uma pedra, dois pássaros: resolver duas coisas de uma vez.", "Como 'matar dois coelhos'."],
   ["猫の手も借りたい", "Quer até a pata do gato: está muito ocupado.", "Precisa de toda ajuda."],
   ["猿も木から落ちる", "Até o macaco cai da árvore: todo mundo erra.", "Ninguém é perfeito."],
@@ -118,7 +118,7 @@ export const JP_ANTONYMS: readonly [string, string, string][] = [
   ["大きい (ookii - grande)", "小さい (chiisai - pequeno)", "ookii ↔ chiisai"],
   ["高い (takai - alto/caro)", "低い (hikui - baixo)", "takai ↔ hikui"],
   ["明るい (akarui - claro)", "暗い (kurai - escuro)", "akarui ↔ kurai"],
-  ["始める (hajimeru - começar)", "終わる (owaru - terminar)", "hajimeru ↔ owaru"],
+  ["始める (hajimeru - começar)", "終える (oeru - terminar algo)", "hajimeru ↔ oeru"],
   ["暑い (atsui - quente)", "寒い (samui - frio)", "atsui ↔ samui"],
   ["強い (tsuyoi - forte)", "弱い (yowai - fraco)", "tsuyoi ↔ yowai"],
   ["近い (chikai - perto)", "遠い (tooi - longe)", "chikai ↔ tooi"],

@@ -1232,6 +1232,98 @@ function handleRequest(req, res) {
     });
   }
 
+  // ---- Professora de japonês (Kokugo): conversa por voz e corrige o aluno ----
+  if (req.method === 'POST' && pathname === '/api/jp-chat') {
+    if (!originAllowedForWrite(req)) return sendJson(res, 403, { error: 'Origem não autorizada' });
+    if (!rateLimit(`jchat:${ip}`, 20, 60_000) || !rateLimit(`jchat-day:${ip}`, 400, 86_400_000)) {
+      return sendJson(res, 429, { error: 'Muitas mensagens em pouco tempo. Espere um pouquinho.' });
+    }
+    return readBody(req, res, async (body) => {
+      try {
+        if (!GEMINI_API_KEY) {
+          return sendJson(res, 503, { error: 'GEMINI_API_KEY não configurada no servidor.' });
+        }
+        let parsed;
+        try { parsed = JSON.parse(body); } catch (e) { return sendJson(res, 400, { error: 'JSON inválido' }); }
+        // Mesmo cuidado do /api/chat: o assunto entra no system prompt, então vai sanitizado.
+        const topic = String(parsed.topic || 'o dia a dia').replace(/["'`\n\r{}]/g, ' ').slice(0, 60).trim() || 'o dia a dia';
+        const grade = Math.min(6, Math.max(1, Math.floor(Number(parsed.grade)) || 1));
+        const message = String(parsed.message || '').slice(0, 300);
+        if (!message.trim()) return sendJson(res, 400, { error: 'mensagem vazia' });
+        const history = (Array.isArray(parsed.history) ? parsed.history : []).slice(-12);
+
+        const systemPrompt = `Você é uma professora de japonês (Kokugo) para uma criança brasileira que estuda no ${grade}º ano do ensino fundamental do Japão. A criança fala com você em japonês, e a fala chega transcrita por reconhecimento de voz: a transcrição pode trocar kanji por kana ou ter pequenos erros de escrita. Julgue o SENTIDO e a gramática, não a grafia exata. Se a criança escrever em português, responda em japonês simples e acolha a criança.
+O assunto da conversa é: "${topic}". Converse sobre esse assunto.
+Regras:
+1. Fale em japonês simples, com vocabulário e kanji do nível do ${grade}º ano. Use hiragana e katakana sempre que possível; kanji só quando a criança já deve conhecê-los.
+2. Faça UMA pergunta curta por vez sobre o assunto, para a criança responder falando.
+3. Se a fala tiver um erro de gramática ou de vocabulário, aponte com carinho: mostre a forma errada, a forma certa em japonês e explique o motivo em português, em uma ou duas frases. Se a fala estiver correta, elogie em japonês e em português, e diga a frase correta só quando houver algo a melhorar.
+4. Não corrija a grafia (kanji ou kana) quando o sentido estiver certo.
+5. Fique no assunto e não converse sobre temas impróprios para crianças.
+Responda APENAS com um objeto JSON neste formato, sem texto fora dele:
+{"reply_ja": "sua fala em japonês, com a próxima pergunta", "reply_pt": "tradução da sua fala em português", "correction": null ou {"errada": "o que a criança disse de errado", "certa": "a forma certa em japonês", "explicacao_pt": "motivo, em português"}}`;
+        const contents = [
+          ...history.map((h) => ({ role: h.role === 'bot' ? 'model' : 'user', parts: [{ text: String(h.text || '').slice(0, 600) }] })),
+          { role: 'user', parts: [{ text: message }] },
+        ];
+        const payload = JSON.stringify({
+          contents,
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          generationConfig: { maxOutputTokens: 1500, temperature: 0.7, responseMimeType: 'application/json' },
+          safetySettings: [
+            'HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH',
+            'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT',
+          ].map((category) => ({ category, threshold: 'BLOCK_LOW_AND_ABOVE' })),
+        });
+        // Alta demanda do Google é passageira: tenta de novo com pausa antes de desistir.
+        let apiRes, data;
+        // Cada tentativa tem limite de 20 s: se o Google não responder, a criança recebe a mensagem logo.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            apiRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: payload,
+              signal: AbortSignal.timeout(20_000),
+            });
+            data = await apiRes.json();
+          } catch (e) {
+            apiRes = { ok: false, status: 503 };
+            data = { error: { message: 'Tempo esgotado ao consultar a IA.' } };
+          }
+          const busy = apiRes.status === 429 || apiRes.status === 503 || apiRes.status === 500;
+          if (apiRes.ok || !busy) break;
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+        if (!apiRes.ok) {
+          console.error('Erro Gemini (jp-chat):', data?.error?.message || apiRes.status);
+          return sendJson(res, 502, { error: data?.error?.message || 'Erro ao consultar a IA.' });
+        }
+        const raw = (data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') ?? '').trim();
+        // Se o modelo não devolver JSON, a fala vai como texto puro, sem correção.
+        let out;
+        try { out = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (e) {
+          // JSON cortado ou com sobra: pega só os campos de fala, sem mostrar o JSON à criança.
+          const field = (name) => { const m = raw.match(new RegExp(`"${name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`)); try { return m ? JSON.parse(`"${m[1]}"`) : ''; } catch (_) { return ''; } };
+          out = { reply_ja: field('reply_ja') || raw.replace(/[{}"]/g, ' ').trim(), reply_pt: field('reply_pt') };
+        }
+        const corr = out?.correction && typeof out.correction === 'object' ? out.correction : null;
+        sendJson(res, 200, {
+          reply_ja: String(out?.reply_ja ?? raw).trim(),
+          reply_pt: String(out?.reply_pt ?? '').trim(),
+          correction: corr && corr.certa ? {
+            errada: String(corr.errada ?? ''),
+            certa: String(corr.certa),
+            explicacao_pt: String(corr.explicacao_pt ?? ''),
+          } : null,
+        });
+      } catch (e) {
+        console.error('Erro /api/jp-chat:', e);
+        sendJson(res, 500, { error: e.message });
+      }
+    });
+  }
+
   // ---- proxy de voz (TTS) com cache em disco ---------------------------
   if (req.method === 'GET' && pathname === '/api/tts') {
     if (!rateLimit(`tts:${ip}`, 120, 60_000)) {
